@@ -10,26 +10,29 @@ import {
   windowSize,
 } from 'nsh';
 import { Window } from 'nsh/desktop';
+import type { FaceName, GestureName } from './src/avatar-core/index.js';
 import {
   COLORS,
   DEFAULT_COLOR,
-  DEFAULT_SHAPE,
+  DEFAULT_PRESET,
   encodeAvatarSeed,
-  SHAPES,
+  PRESETS,
   type ColorId,
-  type ShapeId,
-} from './src/bot/skins';
+  type PresetId,
+} from './src/avatar/presets.js';
 import {
-  SESSION_STATES,
-  type MoodClip,
-  type SessionStateId,
-} from './src/bot/states';
-import { Etavatar } from './src/components/Etavatar';
+  FACE_LABELS,
+  FACE_OPTIONS,
+  GESTURE_OPTIONS,
+  LIFECYCLE_LABELS,
+  STUDIO_LIFECYCLE_STATES,
+  type LifecycleStateId,
+} from './src/avatar/states.js';
+import { Etavatar, type AvatarLiveStatus } from './src/components/Etavatar';
 
 interface Palette {
   paper: string;
   surface: string;
-  surfaceHover: string;
   ink: string;
   muted: string;
   line: string;
@@ -41,7 +44,6 @@ interface Palette {
 const LIGHT: Palette = {
   paper: '#F9F9F9',
   surface: '#FFFFFF',
-  surfaceHover: '#F1F2F5',
   ink: '#16181F',
   muted: '#6E7382',
   line: '#E3E5EA',
@@ -53,7 +55,6 @@ const LIGHT: Palette = {
 const DARK: Palette = {
   paper: '#0A0A0B',
   surface: '#141416',
-  surfaceHover: '#1D1D21',
   ink: '#F2F2F4',
   muted: '#8D8E98',
   line: '#26262B',
@@ -63,30 +64,57 @@ const DARK: Palette = {
 };
 
 function App() {
-  const shape = signal<ShapeId>(DEFAULT_SHAPE);
+  const preset = signal<PresetId>(DEFAULT_PRESET);
   const color = signal<ColorId>(DEFAULT_COLOR);
-  const sessionState = signal<SessionStateId>('idle');
-  const activeClip = signal<MoodClip | null>(null);
+  const lifecycleState = signal<LifecycleStateId>('idle');
+  const stateSeq = signal(0);
+  const faceOverride = signal<FaceName | null>(null);
+  const gesture = signal<{ id: GestureName; seq: number } | null>(null);
+  const liveStatus = signal<AvatarLiveStatus>({
+    state: 'idle',
+    clip: '',
+    face: 'neutral',
+    morph: null,
+    dragging: false,
+  });
 
   const dark = computed(() => colorScheme() === 'dark');
   const pal = computed(() => (dark() ? DARK : LIGHT));
-  const compact = computed(() => windowSize().width < 760);
+  const compact = computed(() => windowSize().width < 820);
   const heroSize = computed(() => {
     const w = windowSize().width;
     const h = windowSize().height;
-    if (w < 760) return Math.max(180, Math.min(260, Math.floor(w - 80)));
-    return Math.max(220, Math.min(340, Math.floor(Math.min(w - 440, h - 220))));
+    if (w < 820) return Math.max(190, Math.min(270, Math.floor(w - 80)));
+    return Math.max(230, Math.min(340, Math.floor(Math.min(w - 460, h - 250))));
   });
 
-  const currentSessionLabel = computed(
-    () => SESSION_STATES.find((s) => s.id === sessionState())?.label ?? '平时'
-  );
-  const seedText = computed(() => encodeAvatarSeed(shape(), color()));
+  const seedText = computed(() => encodeAvatarSeed(preset(), color()));
+  const liveStateLabel = computed(() => {
+    const st = liveStatus();
+    if (st.dragging) return '3D 旋转中';
+    return LIFECYCLE_LABELS[st.state] ?? st.state;
+  });
+  const liveDetailLabel = computed(() => {
+    const st = liveStatus();
+    if (st.morph) return `Spinner · ${st.morph}`;
+    const faceLabel = FACE_LABELS[st.face] ?? st.face;
+    return st.clip ? `${faceLabel} · ${st.clip}` : faceLabel;
+  });
+
+  const selectState = (id: LifecycleStateId) => {
+    lifecycleState.set(id);
+    stateSeq.set(stateSeq() + 1);
+  };
+
+  const triggerGesture = (id: GestureName) => {
+    const nextSeq = (gesture()?.seq ?? 0) + 1;
+    gesture.set({ id, seq: nextSeq });
+  };
 
   const randomize = () => {
-    const nextShape = SHAPES[Math.floor(Math.random() * SHAPES.length)]!;
+    const nextPreset = PRESETS[Math.floor(Math.random() * PRESETS.length)]!;
     const nextColor = COLORS[Math.floor(Math.random() * COLORS.length)]!;
-    shape.set(nextShape.id);
+    preset.set(nextPreset.id);
     color.set(nextColor.id);
   };
 
@@ -119,7 +147,7 @@ function App() {
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Text style={{ fontSize: 16, fontWeight: '700', color: pal().ink }}>etavatar</Text>
-          <Text style={{ fontSize: 12, color: pal().muted }}>个性化</Text>
+          <Text style={{ fontSize: 12, color: pal().muted }}>3D 个性化</Text>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -160,97 +188,183 @@ function App() {
       <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1 }}>
         <View
           style={{
-            flex: 1,
+            flexGrow: 1,
             flexDirection: compact() ? 'column' : 'row',
             alignItems: compact() ? 'stretch' : 'center',
-            justifyContent: 'center',
+            justifyContent: compact() ? 'flex-start' : 'center',
             gap: compact() ? 24 : 44,
             paddingHorizontal: compact() ? 20 : 40,
             paddingVertical: compact() ? 24 : 32,
           }}
         >
-          {/* Left Stage: Hero live avatar + 5-state switcher */}
+          {/* Left Stage: Hero 3D live avatar + Lifecycle + Face preview + Gestures */}
           <View
             style={{
-              flex: compact() ? 0 : 1,
+              flexGrow: compact() ? 0 : 1,
+              flexShrink: compact() ? 0 : 1,
+              minWidth: 0,
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 18,
+              gap: 16,
             }}
           >
             <Etavatar
-              shape={shape}
+              preset={preset}
               color={color}
-              sessionState={sessionState}
+              state={lifecycleState}
+              stateSeq={stateSeq}
+              face={faceOverride}
+              gesture={gesture}
               size={heroSize}
-              dropShadow
-              onClipChange={(clip) => activeClip.set(clip)}
+              draggable
+              followPointer
+              handover
+              onStatusChange={(st) => liveStatus.set(st)}
             />
 
-            {/* Live state + clip readout */}
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-                paddingHorizontal: 12,
-                paddingVertical: 5,
-                borderRadius: 999,
-                backgroundColor: pal().pillBg,
-              }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '600', color: pal().ink }}>
-                {currentSessionLabel()}
-              </Text>
-              <Text style={{ fontSize: 12, color: pal().muted }}>·</Text>
-              <Text style={{ fontSize: 12, color: pal().muted }}>
-                {activeClip()?.label ?? '平静'}
+            {/* Live status pill + drag hint */}
+            <View style={{ alignItems: 'center', gap: 6 }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  paddingHorizontal: 12,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                  backgroundColor: pal().pillBg,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '600', color: pal().ink }}>
+                  {liveStateLabel()}
+                </Text>
+                <Text style={{ fontSize: 12, color: pal().muted }}>·</Text>
+                <Text style={{ fontSize: 12, color: pal().muted }}>
+                  {liveDetailLabel()}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 11, color: pal().muted }}>
+                按住拖拽可 3D 旋转，松手自动平滑回正
               </Text>
             </View>
 
-            {/* 5 Session State pills */}
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                justifyContent: 'center',
-                gap: 8,
-                maxWidth: 420,
-              }}
-            >
-              <Each of={SESSION_STATES}>
-                {(item) => {
-                  const selected = computed(() => sessionState() === item().id);
-                  return (
-                    <View
-                      onPress={() => sessionState.set(item().id)}
-                      style={{
-                        paddingHorizontal: 13,
-                        paddingVertical: 7,
-                        borderRadius: 999,
-                        borderWidth: 1,
-                        borderColor: selected() ? pal().activeBg : pal().line,
-                        backgroundColor: selected() ? pal().activeBg : pal().surface,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <Text
+            {/* Lifecycle states (11 distinct visual states) */}
+            <View style={{ width: '100%', maxWidth: 460, gap: 8, alignItems: 'center' }}>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: pal().muted }}>
+                状态 Lifecycle
+              </Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  justifyContent: 'center',
+                  gap: 7,
+                }}
+              >
+                <Each of={STUDIO_LIFECYCLE_STATES}>
+                  {(item) => {
+                    const selected = computed(() => liveStatus().state === item().id);
+                    return (
+                      <View
+                        onPress={() => selectState(item().id)}
                         style={{
-                          fontSize: 12,
-                          fontWeight: selected() ? '600' : '500',
-                          color: selected() ? pal().activeInk : pal().ink,
+                          paddingHorizontal: 12,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: selected() ? pal().activeBg : pal().line,
+                          backgroundColor: selected() ? pal().activeBg : pal().surface,
+                          cursor: 'pointer',
                         }}
                       >
-                        {item().label}
-                      </Text>
-                    </View>
-                  );
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: selected() ? '600' : '500',
+                            color: selected() ? pal().activeInk : pal().ink,
+                          }}
+                        >
+                          {item().label}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </View>
+
+            {/* Decoupled Face preview (updates live mid-animation) */}
+            <View style={{ width: '100%', maxWidth: 460, gap: 8, alignItems: 'center' }}>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: pal().muted }}>
+                表情 Face（不打断动作实时变脸）
+              </Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  justifyContent: 'center',
+                  gap: 7,
                 }}
+              >
+                <Each of={FACE_OPTIONS}>
+                  {(item) => {
+                    const selected = computed(() => faceOverride() === item().id);
+                    return (
+                      <View
+                        onPress={() => faceOverride.set(item().id)}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: selected() ? pal().activeBg : pal().line,
+                          backgroundColor: selected() ? pal().activeBg : pal().surface,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selected() ? '600' : '500',
+                            color: selected() ? pal().activeInk : pal().ink,
+                          }}
+                        >
+                          {item().label}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </View>
+
+            {/* Overlay Gestures */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 11, color: pal().muted }}>手势</Text>
+              <Each of={GESTURE_OPTIONS}>
+                {(item) => (
+                  <View
+                    onPress={() => triggerGesture(item().id)}
+                    style={{
+                      paddingHorizontal: 11,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: pal().line,
+                      backgroundColor: pal().surface,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '500', color: pal().ink }}>
+                      {item().label}
+                    </Text>
+                  </View>
+                )}
               </Each>
             </View>
           </View>
 
-          {/* Right Panel: 9 Shapes + 9 Dopamine Colors */}
+          {/* Right Panel: 9 3D Presets + 9 Dopamine Colors */}
           <View
             style={{
               width: compact() ? '100%' : 340,
@@ -263,7 +377,7 @@ function App() {
               backgroundColor: pal().surface,
             }}
           >
-            {/* 9 Shapes (3x3) */}
+            {/* 9 3D Presets (3x3) */}
             <View style={{ gap: 10 }}>
               <Text style={{ fontSize: 13, fontWeight: '600', color: pal().ink }}>形状</Text>
               <View
@@ -273,12 +387,12 @@ function App() {
                   gap: 8,
                 }}
               >
-                <Each of={SHAPES}>
+                <Each of={PRESETS}>
                   {(item) => {
-                    const selected = computed(() => shape() === item().id);
+                    const selected = computed(() => preset() === item().id);
                     return (
                       <View
-                        onPress={() => shape.set(item().id)}
+                        onPress={() => preset.set(item().id)}
                         style={{
                           width: 94,
                           paddingVertical: 8,
@@ -294,7 +408,7 @@ function App() {
                         }}
                       >
                         <Etavatar
-                          shape={() => item().id}
+                          preset={() => item().id}
                           color={color}
                           size={() => 54}
                           frozen
