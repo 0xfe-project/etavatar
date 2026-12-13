@@ -3,71 +3,6 @@ import type { AvatarCharacter, CharacterScene } from '../avatar-core/index.js';
 import type { AvatarColor } from './presets.js';
 
 const VIEWBOX_SIZE = 360;
-const HALF_VIEW = VIEWBOX_SIZE / 2;
-
-function fillFaux3D(
-  cx: CanvasRenderingContext2D,
-  path: Path2D,
-  color: AvatarColor,
-  radius: number,
-  shadeOverlay?: string
-) {
-  cx.save();
-  cx.clip(path);
-
-  const main = cx.createRadialGradient(
-    -radius * 0.36,
-    -radius * 0.38,
-    radius * 0.08,
-    radius * 0.1,
-    radius * 0.14,
-    radius * 1.85
-  );
-  main.addColorStop(0, color.highlight);
-  main.addColorStop(0.68, color.hex);
-  main.addColorStop(1, color.shadow);
-  cx.fillStyle = main;
-  cx.fillRect(-HALF_VIEW - 40, -HALF_VIEW - 40, VIEWBOX_SIZE + 80, VIEWBOX_SIZE + 80);
-
-  // Soft top-left specular sheen
-  cx.save();
-  cx.translate(-radius * 0.32, -radius * 0.38);
-  cx.rotate(-0.42);
-  cx.scale(1.16, 0.72);
-  const spec = cx.createRadialGradient(0, 0, 0, 0, 0, radius * 0.56);
-  spec.addColorStop(0, 'rgba(255, 255, 255, 0.30)');
-  spec.addColorStop(0.55, 'rgba(255, 255, 255, 0.08)');
-  spec.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  cx.fillStyle = spec;
-  cx.beginPath();
-  cx.arc(0, 0, radius * 0.56, 0, Math.PI * 2);
-  cx.fill();
-  cx.restore();
-
-  // Subtle bottom-right bounce rim light
-  const rim = cx.createRadialGradient(
-    radius * 0.44,
-    radius * 0.52,
-    radius * 0.05,
-    radius * 0.44,
-    radius * 0.52,
-    radius * 0.82
-  );
-  rim.addColorStop(0, color.rim);
-  rim.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  cx.save();
-  cx.globalAlpha = 0.32;
-  cx.fillStyle = rim;
-  cx.fillRect(-HALF_VIEW - 40, -HALF_VIEW - 40, VIEWBOX_SIZE + 80, VIEWBOX_SIZE + 80);
-  cx.restore();
-
-  if (shadeOverlay) {
-    cx.fillStyle = shadeOverlay;
-    cx.fillRect(-HALF_VIEW - 40, -HALF_VIEW - 40, VIEWBOX_SIZE + 80, VIEWBOX_SIZE + 80);
-  }
-
-  cx.restore();
-}
 
 export function drawCharacterScene(
   cx: CanvasRenderingContext2D,
@@ -82,10 +17,6 @@ export function drawCharacterScene(
   const scale = side / VIEWBOX_SIZE;
   const { geometry, transform, spinner } = scene;
   const round = spinner?.round ?? 0;
-  const bodyRadius = Math.max(
-    80,
-    (character.body.primary.width + character.body.primary.height) / 4
-  );
 
   cx.clearRect(0, 0, width, height);
   cx.save();
@@ -142,13 +73,14 @@ export function drawCharacterScene(
     cx.restore();
   }
 
-  // Back body nodes (slightly deeper shade for 3D separation)
+  // Back body nodes
   if (round < 0.999 && geometry.backPaths.length > 0) {
     cx.save();
     cx.globalAlpha = scene.opacity * (1 - round);
+    cx.fillStyle = color.hex;
     for (const d of geometry.backPaths) {
       if (!d) continue;
-      fillFaux3D(cx, new Path2D(d), color, bodyRadius, 'rgba(0, 0, 0, 0.025)');
+      cx.fill(new Path2D(d));
     }
     cx.restore();
   }
@@ -156,7 +88,8 @@ export function drawCharacterScene(
   // Primary head
   const headPath = geometry.headPath ? new Path2D(geometry.headPath) : null;
   if (headPath && round < 0.999) {
-    fillFaux3D(cx, headPath, color, bodyRadius);
+    cx.fillStyle = color.hex;
+    cx.fill(headPath);
   }
 
   // Face (eyes, optional nose/mouth) clipped to head silhouette
@@ -184,13 +117,14 @@ export function drawCharacterScene(
   if (round < 0.999 && geometry.frontPaths.length > 0) {
     cx.save();
     cx.globalAlpha = scene.opacity * (1 - round);
+    cx.fillStyle = color.hex;
     for (let i = 0; i < geometry.frontPaths.length; i++) {
       const d = geometry.frontPaths[i];
       if (!d) continue;
       const clipD = geometry.frontClipPaths[i];
       cx.save();
       if (clipD) cx.clip(new Path2D(clipD));
-      fillFaux3D(cx, new Path2D(d), color, bodyRadius);
+      cx.fill(new Path2D(d));
       cx.restore();
     }
     cx.restore();
@@ -200,7 +134,8 @@ export function drawCharacterScene(
   if (spinner && round > 0.001 && spinner.disc) {
     cx.save();
     cx.globalAlpha = scene.opacity * round;
-    fillFaux3D(cx, new Path2D(spinner.disc), color, bodyRadius);
+    cx.fillStyle = color.hex;
+    cx.fill(new Path2D(spinner.disc));
     cx.restore();
   }
 

@@ -442,10 +442,6 @@ function App() {
                 <Each of={COLORS}>
                   {(item) => {
                     const selected = computed(() => color() === item().id);
-                    const grad = computed(
-                      () =>
-                        `radial-gradient(circle at 32% 30%, ${item().highlight} 0%, ${item().hex} 54%, ${item().shadow} 100%)`
-                    );
                     return (
                       <View
                         onPress={() => color.set(item().id)}
@@ -469,7 +465,6 @@ function App() {
                             height: 30,
                             borderRadius: 15,
                             backgroundColor: item().hex,
-                            backgroundImage: grad(),
                             borderWidth: 1,
                             borderColor: 'rgba(0,0,0,0.08)',
                           }}

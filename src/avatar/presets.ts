@@ -591,12 +591,6 @@ export interface AvatarColor {
   label: string;
   /** Main swatch & midtone */
   hex: HexColor;
-  /** Warm top-left highlight for faux-3D volume */
-  highlight: HexColor;
-  /** Saturated cool-shifted shadow (never muddy gray) */
-  shadow: HexColor;
-  /** Soft ambient bounce light along the bottom-right rim */
-  rim: HexColor;
   /** Minimal capsule eye fill */
   eye: HexColor;
 }
@@ -606,81 +600,54 @@ export const COLORS: AvatarColor[] = [
     id: 'coral',
     label: '珊瑚橘',
     hex: '#E67E58',
-    highlight: '#FFAE8C',
-    shadow: '#D86E4B',
-    rim: '#FFC6A8',
     eye: '#181414',
   },
   {
     id: 'strawberry',
     label: '草莓粉',
     hex: '#F45D8B',
-    highlight: '#FF9AB8',
-    shadow: '#E34E7D',
-    rim: '#FFC2D6',
     eye: '#1A1216',
   },
   {
     id: 'tangerine',
     label: '活力橙',
     hex: '#F78E28',
-    highlight: '#FFC26B',
-    shadow: '#E77D20',
-    rim: '#FFD699',
     eye: '#1A1410',
   },
   {
     id: 'lemon',
     label: '柠檬黄',
     hex: '#F6C927',
-    highlight: '#FFF08A',
-    shadow: '#EAB71C',
-    rim: '#FFF5B3',
     eye: '#1B180E',
   },
   {
     id: 'mint',
     label: '薄荷绿',
     hex: '#36CC92',
-    highlight: '#82F2C3',
-    shadow: '#2CBA86',
-    rim: '#B5FCE0',
     eye: '#101A16',
   },
   {
     id: 'sky',
     label: '晴空蓝',
     hex: '#3E92F7',
-    highlight: '#8AC5FF',
-    shadow: '#3381E6',
-    rim: '#BDDCFF',
     eye: '#10151E',
   },
   {
     id: 'grape',
     label: '葡萄紫',
     hex: '#8C5CF7',
-    highlight: '#C2A3FF',
-    shadow: '#7C4FE8',
-    rim: '#DAC7FF',
     eye: '#15111E',
   },
   {
     id: 'berry',
     label: '莓果红',
     hex: '#EA4B52',
-    highlight: '#FF8A8F',
-    shadow: '#D93E48',
-    rim: '#FFB5BA',
     eye: '#1A1112',
   },
   {
     id: 'obsidian',
     label: '曜石黑',
     hex: '#22242C',
-    highlight: '#4A4E5E',
-    shadow: '#1B1D24',
-    rim: '#686E82',
     eye: '#F5F6FA',
   },
 ];
