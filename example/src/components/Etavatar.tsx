@@ -1,4 +1,4 @@
-import { NativeAvatar } from 'etavatar-native';
+import { NativeAvatar } from 'etavatar';
 import {
   DEFAULT_COLOR,
   DEFAULT_PRESET,
