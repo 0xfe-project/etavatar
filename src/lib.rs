@@ -24,8 +24,8 @@ use crate::engine::{AvatarEngine, FreePose, seed_of_name};
 use crate::math::{RAD_TO_DEG, frame_orientation, quat_to_euler};
 use crate::render::{PainterSink, render_avatar_frame};
 
-/// What the nshm exports to TSX, imported from `etavatar-native`.
-#[native_module("etavatar-native")]
+/// What the nshm exports to TSX, imported from `etavatar`.
+#[native_module("etavatar")]
 fn native(registry: &mut Registry) {
     registry
         .register::<Badge>()

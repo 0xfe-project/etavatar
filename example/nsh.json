@@ -1,0 +1,11 @@
+{
+  "name": "etavatar",
+  "id": "com.example.etavatar",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "etavatar": {
+      "path": ".."
+    }
+  }
+}

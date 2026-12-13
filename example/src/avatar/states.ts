@@ -11,7 +11,7 @@ export type FaceName =
 
 export type GestureName = 'nod' | 'bounce' | 'spin';
 
-/** Full 17 Lifecycle states supported by etavatar-native */
+/** Full 17 Lifecycle states supported by etavatar */
 export type LifecycleStateId =
   | 'idle'
   | 'listening'
