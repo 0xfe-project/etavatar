@@ -10,7 +10,6 @@ import {
   windowSize,
 } from 'nsh';
 import { Window } from 'nsh/desktop';
-import type { FaceName, GestureName } from './src/avatar-core/index.js';
 import {
   COLORS,
   DEFAULT_COLOR,
@@ -26,6 +25,8 @@ import {
   GESTURE_OPTIONS,
   LIFECYCLE_LABELS,
   STUDIO_LIFECYCLE_STATES,
+  type FaceName,
+  type GestureName,
   type LifecycleStateId,
 } from './src/avatar/states.js';
 import { Etavatar, type AvatarLiveStatus } from './src/components/Etavatar';
