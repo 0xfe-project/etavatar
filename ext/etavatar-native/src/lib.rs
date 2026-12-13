@@ -1,21 +1,435 @@
-//! The app's Rust, an nshm of its own (`nsh.json` `"dependencies"`): what
-//! `App.tsx` imports from `etavatar-native`. Their TypeScript declarations are
-//! generated from these types into `.nsh/types/etavatar-native.d.ts`.
+//! Native Rust 3D avatar engine & renderer for `etavatar` (`nshm`).
+//!
+//! Moves the entire 3D avatar simulation (clips, springs, spinners, gaze, gestures,
+//! parametric face morphing, analytical/support-function silhouettes) and 2D Canvas
+//! drawing into compiled Rust with zero per-frame JS execution and zero SVG string
+//! serialization/parsing.
+
+pub mod data;
+pub mod engine;
+pub mod faces;
+pub mod math;
+pub mod render;
+pub mod spinners;
+pub mod surfaces;
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
+
+use crate::data::{COLORS, PRESETS, color_index, preset_index};
+use crate::engine::{AvatarEngine, FreePose, seed_of_name};
+use crate::math::{RAD_TO_DEG, frame_orientation, quat_to_euler};
+use crate::render::{PainterSink, render_avatar_frame};
 
 /// What the nshm exports to TSX, imported from `etavatar-native`.
 #[native_module("etavatar-native")]
 fn native(registry: &mut Registry) {
     registry
         .register::<Badge>()
+        .register::<NativeAvatar>()
         .module::<Format>()
         .class::<Counter>();
 }
 
-// A component: `<Badge label="…" onPress={…} />`. The function's doc comment
-// is the component's in TS, the fields' its props'.
+// --- NativeAvatar component ---
+
+const GRAB_THRESHOLD: f64 = 4.0;
+
+#[derive(Clone, Copy)]
+struct DragState {
+    start_x: f64,
+    start_y: f64,
+    grabbed: bool,
+    head: [f64; 3],
+    position: [f64; 2],
+    zoom: f64,
+}
+
+struct AvatarRuntime {
+    engine: AvatarEngine,
+    drag: Option<DragState>,
+    last_gesture_seq: u32,
+    last_status_key: String,
+    frame_count: u32,
+}
+
+/// Props for [`NativeAvatar`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct NativeAvatarProps {
+    /// Preset id (`sunee`, `strobi`, `cloudee`, `cubee`, `citrus`, `nova`, `freddy`, `kirby`, `onee`).
+    pub preset: Prop<SharedString>,
+    /// Dopamine color id (`coral`, `tangerine`, `lemon`, `mint`, `sky`, `grape`, `berry`, `obsidian`, ...).
+    pub color: Prop<SharedString>,
+    /// Lifecycle state id (`idle`, `thinking`, `searching`, ...).
+    pub state: Prop<SharedString>,
+    /// Monotonic counter to replay the current state.
+    pub state_seq: Prop<u32>,
+    /// Optional face override (`""` for automatic).
+    pub face: Prop<SharedString>,
+    /// Overlay gesture name (`nod`, `bounce`, `spin`, or `""`).
+    pub gesture: Prop<SharedString>,
+    /// Monotonic counter to trigger the gesture.
+    pub gesture_seq: Prop<u32>,
+    /// Canvas width & height in points.
+    pub size: Prop<f64>,
+    /// Frozen static thumbnail mode (skips 60fps loop).
+    pub frozen: Prop<bool>,
+    /// Compact clip list mode.
+    pub compact: Prop<bool>,
+    /// Allow 3D drag rotation.
+    pub draggable: Prop<bool>,
+    /// Follow pointer gaze.
+    pub follow_pointer: Prop<bool>,
+    /// Allow state handover.
+    pub handover: Prop<bool>,
+}
+
+/// Events emitted by [`NativeAvatar`].
+#[derive(Debug, Clone, PartialEq, Event)]
+pub enum NativeAvatarEvent {
+    /// Emitted when status changes (`state|clip|face|morph|dragging`).
+    StatusChange(SharedString),
+}
+
+/// High-performance native Rust 3D avatar canvas.
+#[component]
+pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> impl IntoElement {
+    let initial_preset = props.preset.get();
+    let initial_compact = props.compact.get();
+    let initial_frozen = props.frozen.get();
+
+    let mut eng = AvatarEngine::new(seed_of_name(initial_preset.as_ref()), initial_compact);
+    eng.set_handover(props.handover.get());
+    eng.set_compact(initial_compact);
+    eng.set_state(props.state.get().as_ref());
+    let f_init = props.face.get();
+    eng.set_face(if f_init.is_empty() {
+        None
+    } else {
+        Some(f_init.as_ref())
+    });
+    if initial_frozen {
+        eng.set_pose(Some(FreePose {
+            rotation: Some([0.0, 0.0, 0.0]),
+            orientation: None,
+            position: Some([0.0, 0.0]),
+            zoom: Some(0.6),
+        }));
+    }
+
+    let rt = Rc::new(RefCell::new(AvatarRuntime {
+        engine: eng,
+        drag: None,
+        last_gesture_seq: 0,
+        last_status_key: String::new(),
+        frame_count: 0,
+    }));
+
+    let tick = signal(0u64);
+    let bump = move || {
+        tick.update(|n| *n = n.wrapping_add(1));
+    };
+
+    let emit_status = {
+        let rt = Rc::clone(&rt);
+        move || {
+            let mut r = rt.borrow_mut();
+            let (st, clip, face, morph) = r.engine.status();
+            let dragging = r.drag.map(|d| d.grabbed).unwrap_or(false);
+            let morph_s = morph.unwrap_or("");
+            let key = format!(
+                "{st}|{clip}|{face}|{morph_s}|{}",
+                if dragging { 1 } else { 0 }
+            );
+            if key != r.last_status_key {
+                r.last_status_key = key.clone();
+                drop(r);
+                cx.emit(NativeAvatarEvent::StatusChange(key.into()));
+            }
+        }
+    };
+
+    // React to lifecycle state changes & replay triggers
+    {
+        let rt = Rc::clone(&rt);
+        let state_prop = props.state.clone();
+        let state_seq_prop = props.state_seq.clone();
+        let frozen_prop = props.frozen.clone();
+        let emit_status = emit_status.clone();
+        effect(move || {
+            let st = state_prop.get();
+            let _seq = state_seq_prop.get();
+            if frozen_prop.get() {
+                return;
+            }
+            rt.borrow_mut().engine.set_state(st.as_ref());
+            emit_status();
+            bump();
+        });
+    }
+
+    // React to decoupled face override
+    {
+        let rt = Rc::clone(&rt);
+        let face_prop = props.face.clone();
+        let emit_status = emit_status.clone();
+        effect(move || {
+            let f = face_prop.get();
+            rt.borrow_mut().engine.set_face(if f.is_empty() {
+                None
+            } else {
+                Some(f.as_ref())
+            });
+            emit_status();
+            bump();
+        });
+    }
+
+    // React to overlay gestures
+    {
+        let rt = Rc::clone(&rt);
+        let gesture_prop = props.gesture.clone();
+        let gesture_seq_prop = props.gesture_seq.clone();
+        let frozen_prop = props.frozen.clone();
+        effect(move || {
+            let g = gesture_prop.get();
+            let seq = gesture_seq_prop.get();
+            if frozen_prop.get() || g.is_empty() {
+                return;
+            }
+            let mut r = rt.borrow_mut();
+            if seq == r.last_gesture_seq {
+                return;
+            }
+            r.last_gesture_seq = seq;
+            r.engine.poke(g.as_ref());
+            drop(r);
+            bump();
+        });
+    }
+
+    // 60fps native animation loop (skipped for frozen thumbnails or reduced motion)
+    {
+        let rt = Rc::clone(&rt);
+        let frozen_prop = props.frozen.clone();
+        let emit_status = emit_status.clone();
+        effect(move || {
+            if frozen_prop.get() || reduce_motion() {
+                emit_status();
+                return;
+            }
+            emit_status();
+            let alive = Rc::new(RefCell::new(true));
+            let active_task: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
+
+            fn schedule(
+                rt: Rc<RefCell<AvatarRuntime>>,
+                alive: Rc<RefCell<bool>>,
+                active_task: Rc<RefCell<Option<Spawned<()>>>>,
+                last_time: std::time::Instant,
+                emit_status: impl Fn() + Clone + 'static,
+                bump: impl Fn() + Clone + 'static,
+            ) {
+                let alive_c = Rc::clone(&alive);
+                let active_c = Rc::clone(&active_task);
+                let rt_c = Rc::clone(&rt);
+                let emit_c = emit_status.clone();
+                let bump_c = bump.clone();
+                let handle = request_animation_frame(move |now| {
+                    if !*alive_c.borrow() {
+                        return;
+                    }
+                    let dt = now
+                        .saturating_duration_since(last_time)
+                        .as_secs_f64()
+                        .clamp(0.001, 0.05);
+                    let should_emit = {
+                        let mut r = rt_c.borrow_mut();
+                        r.engine.advance(dt);
+                        r.frame_count = r.frame_count.wrapping_add(1);
+                        r.frame_count % 6 == 0
+                    };
+                    if should_emit {
+                        emit_c();
+                    }
+                    bump_c();
+                    schedule(rt_c, alive_c, active_c, now, emit_c, bump_c);
+                });
+                *active_task.borrow_mut() = Some(handle);
+            }
+
+            schedule(
+                Rc::clone(&rt),
+                Rc::clone(&alive),
+                Rc::clone(&active_task),
+                std::time::Instant::now(),
+                emit_status.clone(),
+                bump,
+            );
+
+            cleanup(move || {
+                *alive.borrow_mut() = false;
+                if let Some(t) = active_task.borrow_mut().take() {
+                    t.cancel();
+                }
+            });
+        });
+    }
+
+    let end_drag = {
+        let rt = Rc::clone(&rt);
+        let emit_status = emit_status.clone();
+        move || {
+            let was_grabbed = {
+                let mut r = rt.borrow_mut();
+                match r.drag.take() {
+                    Some(d) => {
+                        if d.grabbed {
+                            r.engine.release_pose();
+                        }
+                        d.grabbed
+                    }
+                    None => false,
+                }
+            };
+            if was_grabbed {
+                emit_status();
+                bump();
+            }
+        }
+    };
+
+    let preset_prop = props.preset.clone();
+    let color_prop = props.color.clone();
+    let size_prop = props.size.clone();
+    let draggable_prop = props.draggable.clone();
+    let follow_prop = props.follow_pointer.clone();
+    let frozen_prop = props.frozen.clone();
+
+    let rt_draw = Rc::clone(&rt);
+    let rt_down = Rc::clone(&rt);
+    let rt_move = Rc::clone(&rt);
+    let rt_leave = Rc::clone(&rt);
+
+    let size_w = size_prop.clone();
+    let size_h = size_prop.clone();
+    let size_move = size_prop.clone();
+    let drag_down = draggable_prop.clone();
+    let drag_move = draggable_prop.clone();
+    let drag_cursor = draggable_prop.clone();
+    let frozen_down = frozen_prop.clone();
+    let frozen_move = frozen_prop.clone();
+    let end_drag_up = end_drag.clone();
+    let end_drag_mup = end_drag.clone();
+    let end_drag_move = end_drag.clone();
+    let end_drag_leave = end_drag.clone();
+    let emit_move = emit_status.clone();
+
+    canvas(move || {
+        let _ = tick.get();
+        let side = size_prop.get();
+        let pid = preset_index(preset_prop.get().as_ref());
+        let cid = color_index(color_prop.get().as_ref());
+        let r = rt_draw.borrow();
+        let frame = r.engine.frame();
+        let mut sink = PainterSink::new();
+        render_avatar_frame(&mut sink, side, side, &PRESETS[pid], &frame, &COLORS[cid]);
+        sink.finish()
+    })
+    .w(move || px(size_w.get() as f32))
+    .h(move || px(size_h.get() as f32))
+    .cursor(if drag_cursor.get() {
+        Cursor::Grab
+    } else {
+        Cursor::Auto
+    })
+    .on_press_down(move |e: &PressEvent| {
+        if !drag_down.get() || frozen_down.get() {
+            return;
+        }
+        let mut r = rt_down.borrow_mut();
+        let frame = r.engine.frame();
+        let [rx, ry, rz] = quat_to_euler(frame_orientation(frame.rotation, frame.orientation));
+        r.drag = Some(DragState {
+            start_x: e.page_position.x.0 as f64,
+            start_y: e.page_position.y.0 as f64,
+            grabbed: false,
+            head: [rx * RAD_TO_DEG, ry * RAD_TO_DEG, rz * RAD_TO_DEG],
+            position: frame.position,
+            zoom: frame.zoom,
+        });
+    })
+    .on_press_up(move |_: &PressEvent| {
+        end_drag_up();
+    })
+    .on_mouse_up(move |_: &MouseEvent| {
+        end_drag_mup();
+    })
+    .on_mouse_move(move |e: &MouseEvent| {
+        if frozen_move.get() {
+            return;
+        }
+        if drag_move.get() {
+            let has_drag = rt_move.borrow().drag.is_some();
+            if has_drag {
+                if e.pressed_button.is_none() {
+                    end_drag_move();
+                    return;
+                }
+                let (newly_grabbed, updated) = {
+                    let mut r = rt_move.borrow_mut();
+                    let Some(mut d) = r.drag else { return };
+                    let dx = (e.page_position.x.0 as f64) - d.start_x;
+                    let dy = (e.page_position.y.0 as f64) - d.start_y;
+                    let mut newly = false;
+                    if !d.grabbed {
+                        if dx.hypot(dy) < GRAB_THRESHOLD {
+                            return;
+                        }
+                        d.grabbed = true;
+                        r.engine.set_gaze(None);
+                        newly = true;
+                    }
+                    r.drag = Some(d);
+                    r.engine.set_pose(Some(FreePose {
+                        rotation: Some([d.head[0] - dy * 0.45, d.head[1] + dx * 0.45, d.head[2]]),
+                        orientation: None,
+                        position: Some(d.position),
+                        zoom: Some(d.zoom),
+                    }));
+                    (newly, true)
+                };
+                if newly_grabbed {
+                    emit_move();
+                }
+                if updated {
+                    bump();
+                }
+                return;
+            }
+        }
+        if follow_prop.get() && !reduce_motion() {
+            let s = size_move.get();
+            if s > 0.0 {
+                let nx = (((e.position.x.0 as f64) / s) * 2.0 - 1.0).clamp(-1.0, 1.0);
+                let ny = (1.0 - ((e.position.y.0 as f64) / s) * 2.0).clamp(-1.0, 1.0);
+                rt_move.borrow_mut().engine.set_gaze(Some([nx, ny]));
+            }
+        }
+    })
+    .on_mouse_leave(move |_: &MouseEvent| {
+        end_drag_leave();
+        if follow_prop.get() {
+            rt_leave.borrow_mut().engine.set_gaze(None);
+        }
+    })
+}
+
+// --- Existing template exports kept for compatibility ---
+
 /// The props of [`Badge`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct BadgeProps {
@@ -47,8 +461,6 @@ pub fn Badge(props: BadgeProps, cx: Scope<BadgeEvent>) -> impl IntoElement {
 #[module]
 pub struct Format;
 
-// A module: `Format.times(3)`. The struct's doc comment is the module's in
-// TS (`#[module]` on it and on this block).
 #[module]
 impl Format {
     /// "once", "twice", "3 times".
@@ -67,7 +479,6 @@ pub struct Counter {
     count: u32,
 }
 
-// A class: `new Counter()`, `counter.increment()`, `counter.count`.
 #[class]
 impl Counter {
     /// A counter at 0.
@@ -85,5 +496,36 @@ impl Counter {
     #[getter]
     pub fn count(&self) -> u32 {
         self.count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::HeadlessSink;
+
+    #[test]
+    fn engine_size_is_tiny() {
+        let sz = std::mem::size_of::<AvatarEngine>();
+        assert!(sz <= 1536, "AvatarEngine should be <= 1.5 KB, got {sz} bytes");
+    }
+
+    #[test]
+    fn renders_all_presets_and_states() {
+        let states = ["idle", "thinking", "searching", "working", "sleeping", "finished"];
+        let mut sink = HeadlessSink::default();
+        for preset in &PRESETS {
+            let mut eng = AvatarEngine::new(seed_of_name(preset.id), false);
+            for f in 0..60 {
+                if f % 10 == 0 {
+                    eng.set_state(states[(f / 10) % states.len()]);
+                }
+                eng.advance(1.0 / 60.0);
+                let frame = eng.frame();
+                render_avatar_frame(&mut sink, 300.0, 300.0, preset, &frame, &COLORS[0]);
+            }
+        }
+        assert!(sink.ops > 10_000);
+        assert!(sink.checksum.is_finite());
     }
 }
