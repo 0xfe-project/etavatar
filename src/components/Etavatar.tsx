@@ -1,10 +1,6 @@
 import { NativeAvatar } from 'etavatar-native';
-import {
-  DEFAULT_COLOR,
-  DEFAULT_PRESET,
-  type ColorId,
-  type PresetId,
-} from '../avatar/presets.js';
+import { DEFAULT_COLOR, type ColorId } from '../avatar/presets.js';
+import { DEFAULT_SHAPE, type ShapeId } from '../avatar/shapes.js';
 import type { FaceName, GestureName, LifecycleStateId } from '../avatar/states.js';
 
 export interface AvatarLiveStatus {
@@ -16,7 +12,7 @@ export interface AvatarLiveStatus {
 }
 
 export interface EtavatarProps {
-  preset: () => PresetId;
+  preset: () => ShapeId;
   color: () => ColorId;
   state?: () => LifecycleStateId;
   stateSeq?: () => number;
@@ -48,7 +44,7 @@ export function Etavatar(props: EtavatarProps) {
 
   return (
     <NativeAvatar
-      preset={props.preset() ?? DEFAULT_PRESET}
+      preset={props.preset() ?? DEFAULT_SHAPE}
       color={props.color() ?? DEFAULT_COLOR}
       state={props.state?.() ?? 'idle'}
       stateSeq={props.stateSeq?.() ?? 0}
