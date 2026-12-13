@@ -229,7 +229,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                 rt: Rc<RefCell<AvatarRuntime>>,
                 alive: Rc<RefCell<bool>>,
                 active_task: Rc<RefCell<Option<Spawned<()>>>>,
-                last_time: std::time::Instant,
+                last_time: nsh_core::time::Instant,
                 emit_status: impl Fn() + Clone + 'static,
                 bump: impl Fn() + Clone + 'static,
             ) {
@@ -265,7 +265,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                 Rc::clone(&rt),
                 Rc::clone(&alive),
                 Rc::clone(&active_task),
-                std::time::Instant::now(),
+                nsh_core::time::Instant::now(),
                 emit_status.clone(),
                 bump,
             );

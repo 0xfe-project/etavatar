@@ -1,12 +1,11 @@
 import { NativeAvatar } from 'etavatar-native';
-import type { FaceName, GestureName } from '../avatar-core/index.js';
 import {
   DEFAULT_COLOR,
   DEFAULT_PRESET,
   type ColorId,
   type PresetId,
 } from '../avatar/presets.js';
-import type { LifecycleStateId } from '../avatar/states.js';
+import type { FaceName, GestureName, LifecycleStateId } from '../avatar/states.js';
 
 export interface AvatarLiveStatus {
   state: string;

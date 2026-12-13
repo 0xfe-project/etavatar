@@ -1,6 +1,17 @@
-import type { FaceName, GestureName } from '../avatar-core/index.js';
+export type FaceName =
+  | 'neutral'
+  | 'happy'
+  | 'surprised'
+  | 'sad'
+  | 'sleepy'
+  | 'squinted'
+  | 'calm'
+  | 'inspecting'
+  | 'confused';
 
-/** Full 17 Lifecycle states supported by avatar-core */
+export type GestureName = 'nod' | 'bounce' | 'spin';
+
+/** Full 17 Lifecycle states supported by etavatar-native */
 export type LifecycleStateId =
   | 'idle'
   | 'listening'

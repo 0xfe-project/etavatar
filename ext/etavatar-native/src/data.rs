@@ -1,5 +1,4 @@
-//! Auto-generated static catalogue & preset tables (`.rodata`, zero heap).
-//! Regenerate with: `bun scripts/generate-native-data.ts`
+//! Static catalogue & preset tables (`.rodata`, zero heap).
 #![allow(dead_code, clippy::excessive_precision)]
 
 use crate::surfaces::{SurfaceConfig, SurfaceType};
