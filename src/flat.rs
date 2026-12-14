@@ -21,8 +21,8 @@ use crate::render::{
     EYE_CLEARANCE, RenderSink, emit_smooth_closed, emit_spinner_core, emit_spinner_marks,
     scene_transform,
 };
-use crate::shapes::{SHAPE_SAMPLES, ShapeDef};
-use crate::surfaces::PoseTransform;
+use crate::shapes::{SHAPE_SAMPLES, ShapeDef, ShapePart};
+use crate::surfaces::{PoseTransform, projected_ellipsoid};
 
 const VIEWBOX_SIZE: f64 = 360.0;
 const TAU: f64 = 2.0 * PI;
@@ -31,28 +31,26 @@ const BODY_RADIUS: f64 = 120.0;
 /// The eyes at this share of the size the round preset draws them, which puts them near the first
 /// version's proportions on a flat body.
 const EYE_GAIN: f64 = 0.6;
-/// The core's half depth, in body radii.
-const DEPTH: f64 = 0.6;
 /// The plate's half depth, as a share of the core's.
 const PLATE: f64 = 0.6;
-/// How flat the core's front is: the exponent of its profile, 2 for an ellipse.
-const FRONT: f64 = 3.0;
 /// The core follows the silhouette averaged over this many radians either side.
 const CORE_SPAN: f64 = 0.3;
 /// Cuts through the solid it is sampled with, front to back.
 const SLICES: usize = 21;
 /// Points sampled along each cut.
 const SLICE_POINTS: usize = 192;
+/// Points sampled round each part's outline.
+const PART_POINTS: usize = 64;
 /// Directions the turned outline is measured in, and points along the drawn outline.
 const OUTLINE_POINTS: usize = 128;
 
-/// The silhouette's radius at `angle`, between its samples.
-fn radius_at(shape: &ShapeDef, angle: f64) -> f64 {
+/// An outline's radius at `angle`, between its samples.
+fn radius_at(radii: &[f32; SHAPE_SAMPLES], angle: f64) -> f64 {
     let t = (angle / TAU).rem_euclid(1.0) * SHAPE_SAMPLES as f64;
     let i = t.floor() as usize % SHAPE_SAMPLES;
     let j = (i + 1) % SHAPE_SAMPLES;
     let f = t - t.floor();
-    shape.radii[i] as f64 * (1.0 - f) + shape.radii[j] as f64 * f
+    radii[i] as f64 * (1.0 - f) + radii[j] as f64 * f
 }
 
 /// How far apart two angles are, 0 to π.
@@ -131,9 +129,9 @@ impl Motion {
         }
     }
 
-    /// The silhouette's radius at body angle `a`, moved by the outline motion.
-    fn radius(outline: Option<OutlineFrame>, shape: &ShapeDef, a: f64) -> f64 {
-        let r0 = radius_at(shape, a);
+    /// The body's radius at angle `a`, moved by the outline motion.
+    fn radius(outline: Option<OutlineFrame>, radii: &[f32; SHAPE_SAMPLES], a: f64) -> f64 {
+        let r0 = radius_at(radii, a);
         let Some(o) = outline else {
             return r0;
         };
@@ -150,6 +148,17 @@ impl Motion {
                 let swell = (o.time * 1.4).sin();
                 1.0 + (r0 - 1.0) * (1.0 + k * 0.45 * swell)
             }
+        }
+    }
+
+    /// How much the parts (ears) are scaled by the outline motion: waiting swells them with the
+    /// body's features.
+    fn part_scale(outline: Option<OutlineFrame>) -> f64 {
+        match outline {
+            Some(o) if o.motion == OutlineMotion::Wait => {
+                1.0 + o.amount * 0.2 * (o.time * 1.4).sin()
+            }
+            _ => 1.0,
         }
     }
 }
@@ -258,22 +267,39 @@ pub fn render_flat_frame<S: RenderSink>(
     sink.restore();
 }
 
-/// The body as a solid: the silhouette's radii this frame, and its smooth core's.
-struct Solid {
+/// The avatar as a solid: the body's radii this frame, its smooth core's, and the parts that stand
+/// off it.
+struct Solid<'a> {
     radii: [f64; SLICE_POINTS],
     core: [f64; SLICE_POINTS],
+    parts: &'a [ShapePart],
+    part_scale: f64,
+    /// The core's half depth.
+    depth: f64,
+    /// The exponent of the core's profile front to back.
+    front: f64,
 }
 
-impl Solid {
-    fn of(shape: &ShapeDef, outline: Option<OutlineFrame>) -> Solid {
+impl<'a> Solid<'a> {
+    fn of(shape: &'a ShapeDef, outline: Option<OutlineFrame>) -> Solid<'a> {
         let mut radii = [0.0f64; SLICE_POINTS];
         for (i, r) in radii.iter_mut().enumerate() {
             let a = i as f64 / SLICE_POINTS as f64 * TAU;
-            *r = Motion::radius(outline, shape, a) * BODY_RADIUS;
+            *r = Motion::radius(outline, &shape.body, a) * BODY_RADIUS;
         }
+        // A shape that names its parts has a body without them: that body is the core.
+        let core = if shape.parts.is_empty() {
+            core_of(&radii)
+        } else {
+            radii
+        };
         Solid {
-            core: core_of(&radii),
+            core,
             radii,
+            parts: shape.parts,
+            part_scale: Motion::part_scale(outline),
+            depth: shape.depth as f64 * BODY_RADIUS,
+            front: shape.front as f64,
         }
     }
 
@@ -285,29 +311,44 @@ impl Solid {
         self.core[i] * (1.0 - f) + self.core[(i + 1) % SLICE_POINTS] * f
     }
 
-    /// The outline of the turned solid: the farthest any of its cuts reaches in each direction
-    /// from the centre. Every cut is star-shaped round the centre, so their union is too.
+    /// The outline of the turned solid: the farthest any of its cuts or parts reaches in each
+    /// direction from the centre. Every cut is star-shaped round the centre and every part touches
+    /// the body, so their union is too.
     fn outline(&self, pose: &PoseTransform, squash: f64) -> [Vec2; OUTLINE_POINTS] {
         let (radii, core) = (&self.radii, &self.core);
         let mut reach = [0.0f64; OUTLINE_POINTS];
+        let mut reach_to = |[x, y]: Vec2| {
+            let bin = ((y.atan2(x) / TAU).rem_euclid(1.0) * OUTLINE_POINTS as f64).round() as usize
+                % OUTLINE_POINTS;
+            reach[bin] = reach[bin].max(x.hypot(y));
+        };
         for s in 0..SLICES {
             let along = -1.0 + (2 * s + 1) as f64 / SLICES as f64;
-            let core_size = (1.0 - along.abs().powf(FRONT)).powf(1.0 / FRONT);
+            let core_size = (1.0 - along.abs().powf(self.front)).powf(1.0 / self.front);
             let plate = along.abs() / PLATE;
             let plate_size = if plate < 1.0 {
                 (1.0 - plate * plate).sqrt()
             } else {
                 0.0
             };
-            let z = along * DEPTH * BODY_RADIUS;
+            let z = along * self.depth;
             for i in 0..SLICE_POINTS {
                 let a = i as f64 / SLICE_POINTS as f64 * TAU;
                 let r = core[i] * core_size + (radii[i] - core[i]) * plate_size;
-                let [x, y] = pose.project_local([a.cos() * r * squash, a.sin() * r / squash, z]);
-                let bin = ((y.atan2(x) / TAU).rem_euclid(1.0) * OUTLINE_POINTS as f64).round()
-                    as usize
-                    % OUTLINE_POINTS;
-                reach[bin] = reach[bin].max(x.hypot(y));
+                reach_to(pose.project_local([a.cos() * r * squash, a.sin() * r / squash, z]));
+            }
+        }
+        for part in self.parts {
+            let [x, y, z] = part.centre.map(|v| v as f64 * BODY_RADIUS);
+            let axes = part.axes.map(|v| v as f64 * BODY_RADIUS * self.part_scale);
+            let Some(e) = projected_ellipsoid(pose, axes, [x * squash, y / squash, z]) else {
+                continue;
+            };
+            let (cos_e, sin_e) = (e.rotation.cos(), e.rotation.sin());
+            for i in 0..PART_POINTS {
+                let t = i as f64 / PART_POINTS as f64 * TAU;
+                let (u, v) = (e.rx * t.cos(), e.ry * t.sin());
+                reach_to([e.cx + u * cos_e - v * sin_e, e.cy + u * sin_e + v * cos_e]);
             }
         }
         // A direction no sample landed in (the solid seen edge-on) takes its neighbours' reach.
@@ -352,7 +393,7 @@ fn core_of(radii: &[f64; SLICE_POINTS]) -> [f64; SLICE_POINTS] {
 struct EyeSet<'a> {
     face: &'a PresetDef,
     pose: &'a PoseTransform,
-    solid: &'a Solid,
+    solid: &'a Solid<'a>,
     /// Where the eyes look, in body radii.
     look: Vec2,
     lids: f64,
@@ -364,14 +405,15 @@ impl EyeSet<'_> {
     fn front(&self, x: f64, y: f64) -> ([f64; 3], [f64; 3]) {
         let rho = x.hypot(y).max(1e-6);
         let rim = self.solid.core_at(y.atan2(x));
-        let depth = DEPTH * BODY_RADIUS;
+        let depth = self.solid.depth;
         let u = (rho / rim).min(1.0);
-        let w = (1.0 - u.powf(FRONT)).max(0.0).powf(1.0 / FRONT);
-        let slope = u.powf(FRONT - 1.0) / rim;
+        let front = self.solid.front;
+        let w = (1.0 - u.powf(front)).max(0.0).powf(1.0 / front);
+        let slope = u.powf(front - 1.0) / rim;
         let normal = [
             slope * x / rho,
             slope * y / rho,
-            w.powf(FRONT - 1.0) / depth,
+            w.powf(front - 1.0) / depth,
         ];
         ([x, y, depth * w], normal)
     }
