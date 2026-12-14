@@ -12,8 +12,8 @@
  * ellipsoid (an ellipse in the outline, with a thickness and a place front to back), so that a
  * turned head shows them passing in front of and behind each other. `body` is then the outline
  * without them, and is the whole solid's core; otherwise it is the whole outline. `depth` is the
- * body's half thickness and `front` how flat its front and sides are: the exponent of its profile
- * front to back.
+ * body's half thickness and `front` how flat its front and sides are: the whole exponent of its
+ * profile front to back.
  *
  * Run with `bun scripts/generate-shape-data.ts` after changing a silhouette below.
  */
@@ -234,8 +234,8 @@ const OUTLINES: Record<ShapeId, () => number[] | WithParts> = {
       { x: 0, y: -0.76, z: -0.19, rx: 0.31, ry: 0.33, rz: 0.38 },
     ],
     depth: 0.66,
-    front: 4.9,
-    max: 1.2,
+    front: 5,
+    max: 1.32,
   }),
   ghost: () =>
     normalize(
@@ -310,7 +310,7 @@ const out: string[] = [
   "    /// The body's half thickness.",
   '    pub depth: f32,',
   "    /// How flat the body's front and sides are: the exponent of its profile front to back.",
-  '    pub front: f32,',
+  '    pub front: i32,',
   '}',
   '',
   `pub static SHAPES: [ShapeDef; ${SHAPES.length}] = [`,
@@ -354,7 +354,7 @@ for (const shape of SHAPES) {
       .join(', ')}],`
   );
   out.push(`        depth: ${f(depth)},`);
-  out.push(`        front: ${f(front)},`);
+  out.push(`        front: ${front},`);
   out.push('    },');
 }
 

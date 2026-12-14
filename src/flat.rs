@@ -1,13 +1,15 @@
 //! The flat avatar: a silhouette from `shapes.rs` in one colour, with the engine's eyes.
 //!
-//! The engine still drives everything: zoom, squash, position, gestures, the head's turn, faces,
-//! blinks. The body is a solid built from the silhouette: its smooth core is a pebble with a flat
-//! front, and what sticks out of the core (ears, petals, corners, tips) is a thin plate through its
-//! middle. The solid turns with the head and is drawn as its outline in one flat colour, so a turned
-//! bear's ears close up behind the head and a nodding head shows its top. The eyes sit on the
-//! core's front, keep their shape from the round preset, and pass round its edge as the head
-//! turns. In thinking, searching and waiting the silhouette itself moves (see [`OutlineMotion`]);
-//! other states that turn into a spinner still do.
+//! The engine drives everything: zoom, squash, position, gestures, the head's turn, faces, blinks.
+//! The body is a solid built from the silhouette: a rounded core with a flattened front, and what
+//! sticks out of the core (petals, corners, tips) as a plate through its middle, 60% as deep as the
+//! core. A shape can instead name its parts, as the bear names its ears and the knob between them:
+//! ellipsoids standing off the body. The solid turns with the head and is drawn, without
+//! perspective, as its outline in one flat colour, so a nodding head shows its top and a turned
+//! bear's ears pass in front of and behind each other. The eyes sit on the core's front, keep their
+//! shape from the round preset, and narrow as they near its edge. In thinking, searching and
+//! waiting the silhouette itself moves (see [`OutlineMotion`]); other states that turn the 3D
+//! avatars into a spinner turn this one into it too.
 
 use std::f64::consts::PI;
 
@@ -28,17 +30,19 @@ const VIEWBOX_SIZE: f64 = 360.0;
 const TAU: f64 = 2.0 * PI;
 /// The body radius in the 360-unit box: the round preset's head.
 const BODY_RADIUS: f64 = 120.0;
-/// The eyes at this share of the size the round preset draws them, which puts them near the first
-/// version's proportions on a flat body.
+/// The eyes at this share of the size the round preset draws them.
 const EYE_GAIN: f64 = 0.6;
+/// How far out from the centre the eyes may sit, as a share of the core's radius there.
+const EYE_ROOM: f64 = 0.85;
 /// The plate's half depth, as a share of the core's.
 const PLATE: f64 = 0.6;
 /// The core follows the silhouette averaged over this many radians either side.
 const CORE_SPAN: f64 = 0.3;
-/// Cuts through the solid it is sampled with, front to back.
-const SLICES: usize = 21;
-/// Points sampled along each cut.
-const SLICE_POINTS: usize = 192;
+/// Slices through the solid its outline is sampled from, front to back, the first and last at its
+/// front and back: enough that the steps between them stay under 2% of the radius seen side on.
+const SLICES: usize = 15;
+/// Points sampled along each slice.
+const SLICE_POINTS: usize = 128;
 /// Points sampled round each part's outline.
 const PART_POINTS: usize = 64;
 /// Directions the turned outline is measured in, and points along the drawn outline.
@@ -199,11 +203,12 @@ pub fn render_flat_frame<S: RenderSink>(
 
     if round < 0.999 {
         let head = frame_orientation(frame.rotation, frame.orientation);
-        let turn = quat_to_euler(head)[2] + motion.turn;
+        let sweep_turn = quat_to_euler(head)[2] + motion.turn;
         let pose = PoseTransform::new(
             mul_quat(quat_from_axis_angle([0.0, 0.0, 1.0], motion.turn), head),
             [0.0, 0.0, 0.0],
-            face.face.perspective,
+            // No perspective: at rest the outline is the silhouette as drawn.
+            0.0,
         );
         sink.save();
         sink.translate((motion.shift * BODY_RADIUS) as f32, 0.0);
@@ -226,7 +231,7 @@ pub fn render_flat_frame<S: RenderSink>(
             sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
             if let Some((at, opacity)) = motion.sweep {
                 if opacity > 0.001 {
-                    let at = at + turn;
+                    let at = at + sweep_turn;
                     sink.save();
                     sink.global_alpha((scene_opacity * opacity) as f32);
                     sink.fill_rgb(color.eye_rgb);
@@ -250,6 +255,7 @@ pub fn render_flat_frame<S: RenderSink>(
                 solid: &solid,
                 look: motion.look,
                 lids: frame.lids.max(motion.lids),
+                squash: motion.squash,
             };
             sink.fill_rgb(color.eye_rgb);
             eyes.emit(sink, frame, 0);
@@ -277,7 +283,7 @@ struct Solid<'a> {
     /// The core's half depth.
     depth: f64,
     /// The exponent of the core's profile front to back.
-    front: f64,
+    front: i32,
 }
 
 impl<'a> Solid<'a> {
@@ -299,7 +305,7 @@ impl<'a> Solid<'a> {
             parts: shape.parts,
             part_scale: Motion::part_scale(outline),
             depth: shape.depth as f64 * BODY_RADIUS,
-            front: shape.front as f64,
+            front: shape.front,
         }
     }
 
@@ -311,20 +317,36 @@ impl<'a> Solid<'a> {
         self.core[i] * (1.0 - f) + self.core[(i + 1) % SLICE_POINTS] * f
     }
 
-    /// The outline of the turned solid: the farthest any of its cuts or parts reaches in each
-    /// direction from the centre. Every cut is star-shaped round the centre and every part touches
-    /// the body, so their union is too.
+    /// The outline of the turned solid, from the slices through its body and its parts.
     fn outline(&self, pose: &PoseTransform, squash: f64) -> [Vec2; OUTLINE_POINTS] {
-        let (radii, core) = (&self.radii, &self.core);
-        let mut reach = [0.0f64; OUTLINE_POINTS];
-        let mut reach_to = |[x, y]: Vec2| {
-            let bin = ((y.atan2(x) / TAU).rem_euclid(1.0) * OUTLINE_POINTS as f64).round() as usize
+        // The pose has no perspective, so a point projects linearly: each slice is the same two
+        // projected rings (core and plate), scaled and moved along the projected depth axis.
+        let [ax, ay, az] = pose.axes;
+        let project = |x: f64, y: f64| [ax[0] * x + ay[0] * y, ax[1] * x + ay[1] * y];
+        let mut core_ring = [[0.0; 2]; SLICE_POINTS];
+        let mut plate_ring = [[0.0; 2]; SLICE_POINTS];
+        for i in 0..SLICE_POINTS {
+            let a = i as f64 / SLICE_POINTS as f64 * TAU;
+            let (cx, cy) = (a.cos() * squash, a.sin() / squash);
+            let plate = self.radii[i] - self.core[i];
+            core_ring[i] = project(cx * self.core[i], cy * self.core[i]);
+            plate_ring[i] = project(cx * plate, cy * plate);
+        }
+
+        let mut far = [([0.0f64; 2], 0.0f64); OUTLINE_POINTS];
+        let mut reach_to = |p: Vec2| {
+            let d = p[0] * p[0] + p[1] * p[1];
+            let bin = ((fast_atan2(p[1], p[0]) / TAU).rem_euclid(1.0) * OUTLINE_POINTS as f64)
+                as usize
                 % OUTLINE_POINTS;
-            reach[bin] = reach[bin].max(x.hypot(y));
+            if d > far[bin].1 {
+                far[bin] = (p, d);
+            }
         };
         for s in 0..SLICES {
-            let along = -1.0 + (2 * s + 1) as f64 / SLICES as f64;
-            let core_size = (1.0 - along.abs().powf(self.front)).powf(1.0 / self.front);
+            // Denser towards front and back, where a turned outline is shaped by few slices.
+            let along = (PI * s as f64 / (SLICES - 1) as f64).cos();
+            let core_size = (1.0 - along.abs().powi(self.front)).powf(1.0 / self.front as f64);
             let plate = along.abs() / PLATE;
             let plate_size = if plate < 1.0 {
                 (1.0 - plate * plate).sqrt()
@@ -332,10 +354,14 @@ impl<'a> Solid<'a> {
                 0.0
             };
             let z = along * self.depth;
+            let (zx, zy) = (az[0] * z, az[1] * z);
             for i in 0..SLICE_POINTS {
-                let a = i as f64 / SLICE_POINTS as f64 * TAU;
-                let r = core[i] * core_size + (radii[i] - core[i]) * plate_size;
-                reach_to(pose.project_local([a.cos() * r * squash, a.sin() * r / squash, z]));
+                let [cx, cy] = core_ring[i];
+                let [px, py] = plate_ring[i];
+                reach_to([
+                    cx * core_size + px * plate_size + zx,
+                    cy * core_size + py * plate_size + zy,
+                ]);
             }
         }
         for part in self.parts {
@@ -351,25 +377,43 @@ impl<'a> Solid<'a> {
                 reach_to([e.cx + u * cos_e - v * sin_e, e.cy + u * sin_e + v * cos_e]);
             }
         }
-        // A direction no sample landed in (the solid seen edge-on) takes its neighbours' reach.
+        // A direction no sample landed in takes its neighbour's farthest point.
         for i in 0..OUTLINE_POINTS {
-            if reach[i] == 0.0 {
-                let prev = reach[(i + OUTLINE_POINTS - 1) % OUTLINE_POINTS];
-                let next = reach[(i + 1) % OUTLINE_POINTS];
-                reach[i] = prev.max(next);
+            if far[i].1 == 0.0 {
+                far[i] = far[(i + OUTLINE_POINTS - 1) % OUTLINE_POINTS];
             }
         }
-        // Neighbouring cuts leave a ripple where their edges meet; a light average smooths it.
+        // Each direction keeps the farthest point any slice or part reaches in it; this traces the
+        // turned outline because the solid is star-shaped about its centre. A light average over
+        // neighbours smooths the steps between slices.
         let mut pts = [[0.0; 2]; OUTLINE_POINTS];
         for (i, pt) in pts.iter_mut().enumerate() {
-            let a = i as f64 / OUTLINE_POINTS as f64 * TAU;
-            let prev = reach[(i + OUTLINE_POINTS - 1) % OUTLINE_POINTS];
-            let next = reach[(i + 1) % OUTLINE_POINTS];
-            let r = 0.5 * reach[i] + 0.25 * (prev + next);
-            *pt = [a.cos() * r, a.sin() * r];
+            let [px, py] = far[(i + OUTLINE_POINTS - 1) % OUTLINE_POINTS].0;
+            let [cx, cy] = far[i].0;
+            let [nx, ny] = far[(i + 1) % OUTLINE_POINTS].0;
+            *pt = [0.25 * (px + nx) + 0.5 * cx, 0.25 * (py + ny) + 0.5 * cy];
         }
         pts
     }
+}
+
+/// `atan2` to within 0.01°, cheaper than the library's.
+fn fast_atan2(y: f64, x: f64) -> f64 {
+    let (ax, ay) = (x.abs(), y.abs());
+    let (lo, hi) = if ax < ay { (ax, ay) } else { (ay, ax) };
+    if hi == 0.0 {
+        return 0.0;
+    }
+    let a = lo / hi;
+    let s = a * a;
+    let mut r = ((-0.046_496_474_9 * s + 0.159_314_22) * s - 0.327_622_764) * s * a + a;
+    if ay > ax {
+        r = PI * 0.5 - r;
+    }
+    if x < 0.0 {
+        r = PI - r;
+    }
+    if y < 0.0 { -r } else { r }
 }
 
 /// The smooth core under a silhouette: its radii averaged over `CORE_SPAN` either side, never past
@@ -397,25 +441,25 @@ struct EyeSet<'a> {
     /// Where the eyes look, in body radii.
     look: Vec2,
     lids: f64,
+    /// The body's squash: x scale; y scales by its inverse.
+    squash: f64,
 }
 
 impl EyeSet<'_> {
-    /// The point of the core's front over `(x, y)`, and its normal. Past the core's rim it is the
-    /// plate through the middle.
+    /// The point of the core's front over `(x, y)`, kept within `EYE_ROOM` of the core's rim, and
+    /// its normal.
     fn front(&self, x: f64, y: f64) -> ([f64; 3], [f64; 3]) {
+        let rim = self.solid.core_at(fast_atan2(y, x));
         let rho = x.hypot(y).max(1e-6);
-        let rim = self.solid.core_at(y.atan2(x));
+        let keep = (EYE_ROOM * rim / rho).min(1.0);
+        let (x, y, rho) = (x * keep, y * keep, rho * keep);
         let depth = self.solid.depth;
-        let u = (rho / rim).min(1.0);
+        let u = rho / rim;
         let front = self.solid.front;
-        let w = (1.0 - u.powf(front)).max(0.0).powf(1.0 / front);
-        let slope = u.powf(front - 1.0) / rim;
-        let normal = [
-            slope * x / rho,
-            slope * y / rho,
-            w.powf(front - 1.0) / depth,
-        ];
-        ([x, y, depth * w], normal)
+        let w = (1.0 - u.powi(front)).max(0.0).powf(1.0 / front as f64);
+        let slope = u.powi(front - 1) / rim;
+        let normal = [slope * x / rho, slope * y / rho, w.powi(front - 1) / depth];
+        ([x * self.squash, y / self.squash, depth * w], normal)
     }
 
     fn emit<S: RenderSink>(&self, sink: &mut S, frame: &EngineFrame, index: usize) {
@@ -450,7 +494,10 @@ impl EyeSet<'_> {
                 (fy + build.eye_shift_y + self.look[1]) * face_radius,
             );
             projected[i] = self.pose.project_local(point);
-            facing += rotate_quat(self.pose.orientation, normal)[2];
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+                .sqrt()
+                .max(1e-9);
+            facing += rotate_quat(self.pose.orientation, normal)[2] / length;
         }
         if facing > 0.0 {
             emit_smooth_closed(sink, &projected[..n]);
@@ -556,19 +603,88 @@ mod tests {
                 let eng = posed(shape.id, rotation);
                 let mut fills = Fills::default();
                 render_flat_frame(&mut fills, 300.0, 300.0, shape, &eng.frame(), &COLORS[0]);
-                let (body, eyes) = fills.filled.split_first().expect("a body");
+                let (body, eyes) = body_and_eyes(&fills);
                 assert!(!eyes.is_empty(), "{} at {rotation:?} has no eye", shape.id);
                 for eye in eyes {
                     for &p in eye {
-                        // 1% for the outline's sampling at the edge an eye is passing.
+                        // 2% for the outline's sampling where an eye passes its edge, seen side on.
                         assert!(
-                            inside(body, [p[0] / 1.01, p[1] / 1.01]),
+                            inside(body, [p[0] / 1.02, p[1] / 1.02]),
                             "{} at {rotation:?}: eye at {p:?}",
                             shape.id
                         );
                     }
                 }
             }
+        }
+    }
+
+    /// The body is the fill with the most points; eyes are the fills drawn after it.
+    fn body_and_eyes(fills: &Fills) -> (&[Vec2], &[Vec<Vec2>]) {
+        let at = (0..fills.filled.len())
+            .max_by_key(|&i| fills.filled[i].len())
+            .expect("a body");
+        (&fills.filled[at], &fills.filled[at + 1..])
+    }
+
+    #[test]
+    fn eyes_stay_inside_the_outline_in_every_state() {
+        let states = [
+            "idle",
+            "listening",
+            "thinking",
+            "searching",
+            "streaming",
+            "working",
+            "waiting",
+            "blocked",
+            "finished",
+            "failed",
+            "sleeping",
+        ];
+        for shape in &SHAPES {
+            for state in states {
+                let mut eng = AvatarEngine::new(seed_of_name(shape.id), false);
+                eng.set_outline_states(true);
+                eng.set_state(state);
+                for frame in 0..90 {
+                    eng.advance(1.0 / 30.0);
+                    if frame < 30 {
+                        continue;
+                    }
+                    let mut fills = Fills::default();
+                    render_flat_frame(&mut fills, 300.0, 300.0, shape, &eng.frame(), &COLORS[0]);
+                    let (body, eyes) = body_and_eyes(&fills);
+                    for &p in eyes.iter().flatten() {
+                        // 2% for the outline's sampling where an eye passes its edge, seen side on.
+                        assert!(
+                            inside(body, [p[0] / 1.02, p[1] / 1.02]),
+                            "{} {state} frame {frame}: eye at {p:?}",
+                            shape.id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_still_head_shows_the_silhouette_at_its_drawn_size() {
+        for shape in &SHAPES {
+            let eng = posed(shape.id, [0.0, 0.0, 0.0]);
+            let mut fills = Fills::default();
+            render_flat_frame(&mut fills, 300.0, 300.0, shape, &eng.frame(), &COLORS[0]);
+            let (body, _) = body_and_eyes(&fills);
+            let mean = |r: &dyn Fn(Vec2) -> f64| {
+                body.iter().map(|&p| r(p)).sum::<f64>() / body.len() as f64
+            };
+            let drawn = mean(&|[x, y]: Vec2| x.hypot(y));
+            let wanted = mean(&|[x, y]: Vec2| radius_at(&shape.radii, y.atan2(x)) * BODY_RADIUS);
+            assert!(
+                (drawn / wanted - 1.0).abs() < 0.01,
+                "{}: {drawn:.1} against {wanted:.1}",
+                shape.id
+            );
         }
     }
 
