@@ -1,6 +1,6 @@
 /**
  * The flat silhouettes the avatar is drawn with, by id and label. Their outlines live in the
- * native crate (`ext/etavatar-native/src/shapes.rs`), written by `scripts/generate-shape-data.ts`.
+ * native crate (`src/shapes.rs`), written by `scripts/generate-shape-data.ts`.
  * The first nine are the silhouettes of etavatar's first version; the rest were added to them.
  */
 

@@ -1,16 +1,16 @@
-//! Reproducible native Rust benchmark for `etavatar-native` with exact heap allocation tracking.
+//! Reproducible native Rust benchmark for `etavatar` with exact heap allocation tracking.
 //!
 //! Run with:
-//!   cargo run --release --manifest-path ext/etavatar-native/Cargo.toml --bin bench
+//!   cargo run --release --bin bench
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use etavatar_native::data::{COLORS, PRESETS};
-use etavatar_native::engine::{AvatarEngine, seed_of_name};
-use etavatar_native::render::{HeadlessSink, PainterSink, render_avatar_frame};
+use etavatar::data::{COLORS, PRESETS};
+use etavatar::engine::{AvatarEngine, seed_of_name};
+use etavatar::render::{HeadlessSink, PainterSink, render_avatar_frame};
 
 struct CountingAlloc;
 

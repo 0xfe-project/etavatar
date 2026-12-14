@@ -1,4 +1,4 @@
-import { NativeAvatar } from 'etavatar-native';
+import { NativeAvatar } from 'etavatar';
 import { DEFAULT_COLOR, type ColorId } from '../avatar/presets.js';
 import { DEFAULT_SHAPE, type ShapeId } from '../avatar/shapes.js';
 import type { FaceName, GestureName, LifecycleStateId } from '../avatar/states.js';
