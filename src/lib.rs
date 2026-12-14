@@ -1,4 +1,4 @@
-//! Native Rust 3D avatar engine & renderer for `etavatar` (`nshm`).
+//! Native Rust avatar engine & renderer for `etavatar` (`nshm`).
 //!
 //! Moves the entire 3D avatar simulation (clips, springs, spinners, gaze, gestures,
 //! parametric face morphing, analytical/support-function silhouettes) and 2D Canvas
@@ -8,8 +8,10 @@
 pub mod data;
 pub mod engine;
 pub mod faces;
+pub mod flat;
 pub mod math;
 pub mod render;
+pub mod shapes;
 pub mod spinners;
 pub mod surfaces;
 
@@ -19,10 +21,12 @@ use std::rc::Rc;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::data::{COLORS, PRESETS, color_index, preset_index};
+use crate::data::{COLORS, color_index};
 use crate::engine::{AvatarEngine, FreePose, seed_of_name};
+use crate::flat::render_flat_frame;
 use crate::math::{RAD_TO_DEG, frame_orientation, quat_to_euler};
-use crate::render::{PainterSink, render_avatar_frame};
+use crate::render::PainterSink;
+use crate::shapes::{SHAPES, shape_index};
 
 /// What the nshm exports to TSX, imported from `etavatar`.
 #[native_module("etavatar")]
@@ -59,7 +63,7 @@ struct AvatarRuntime {
 /// Props for [`NativeAvatar`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct NativeAvatarProps {
-    /// Preset id (`sunee`, `strobi`, `cloudee`, `cubee`, `citrus`, `nova`, `freddy`, `kirby`, `onee`).
+    /// Shape id (`claude`, `circle`, `pebble`, ..., see `shapes.rs`).
     pub preset: Prop<SharedString>,
     /// Dopamine color id (`coral`, `tangerine`, `lemon`, `mint`, `sky`, `grape`, `berry`, `obsidian`, ...).
     pub color: Prop<SharedString>,
@@ -104,6 +108,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let mut eng = AvatarEngine::new(seed_of_name(initial_preset.as_ref()), initial_compact);
     eng.set_handover(props.handover.get());
     eng.set_compact(initial_compact);
+    eng.set_outline_states(true);
     eng.set_state(props.state.get().as_ref());
     let f_init = props.face.get();
     eng.set_face(if f_init.is_empty() {
@@ -331,12 +336,12 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     canvas(move || {
         let _ = tick.get();
         let side = size_prop.get();
-        let pid = preset_index(preset_prop.get().as_ref());
+        let sid = shape_index(preset_prop.get().as_ref());
         let cid = color_index(color_prop.get().as_ref());
         let r = rt_draw.borrow();
         let frame = r.engine.frame();
         let mut sink = PainterSink::new();
-        render_avatar_frame(&mut sink, side, side, &PRESETS[pid], &frame, &COLORS[cid]);
+        render_flat_frame(&mut sink, side, side, &SHAPES[sid], &frame, &COLORS[cid]);
         sink.finish()
     })
     .w(move || px(size_w.get() as f32))
@@ -502,7 +507,8 @@ impl Counter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::HeadlessSink;
+    use crate::data::PRESETS;
+    use crate::render::{HeadlessSink, render_avatar_frame};
 
     #[test]
     fn engine_size_is_tiny() {
@@ -527,5 +533,41 @@ mod tests {
         }
         assert!(sink.ops > 10_000);
         assert!(sink.checksum.is_finite());
+    }
+
+    #[test]
+    fn renders_all_shapes_and_states() {
+        let states = ["idle", "thinking", "searching", "waiting", "sleeping", "finished"];
+        let mut sink = HeadlessSink::default();
+        for shape in &SHAPES {
+            let mut eng = AvatarEngine::new(seed_of_name(shape.id), false);
+            eng.set_outline_states(true);
+            for f in 0..60 {
+                if f % 10 == 0 {
+                    eng.set_state(states[(f / 10) % states.len()]);
+                }
+                eng.advance(1.0 / 60.0);
+                let frame = eng.frame();
+                render_flat_frame(&mut sink, 300.0, 300.0, shape, &frame, &COLORS[0]);
+            }
+        }
+        assert!(sink.ops > 10_000);
+        assert!(sink.checksum.is_finite());
+    }
+
+    #[test]
+    fn outline_states_keep_the_shape_instead_of_a_spinner() {
+        for state in ["thinking", "searching", "waiting"] {
+            let mut eng = AvatarEngine::new(1, false);
+            eng.set_outline_states(true);
+            eng.set_state(state);
+            for _ in 0..60 {
+                eng.advance(1.0 / 60.0);
+            }
+            let frame = eng.frame();
+            assert!(frame.spinner.is_none(), "{state} turned into a spinner");
+            let outline = frame.outline.expect("an outline motion");
+            assert!(outline.amount > 0.5, "{state} outline motion at {}", outline.amount);
+        }
     }
 }

@@ -321,6 +321,39 @@ pub struct SpinnerFrame {
     pub mark_count: usize,
 }
 
+/// How the silhouette itself moves in a state that would otherwise turn into a spinner, so each
+/// shape keeps its own outline while it works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutlineMotion {
+    /// Thinking: lumps chase each other round the outline.
+    Think,
+    /// Searching: the body turns to look one way, then the other.
+    Search,
+    /// Waiting: the shape's own features swell and relax.
+    Wait,
+}
+
+impl OutlineMotion {
+    /// The motion that takes the place of a spinner pattern, if any.
+    fn of(pattern: Option<SpinnerPattern>) -> Option<Self> {
+        match pattern? {
+            SpinnerPattern::Dots => Some(Self::Think),
+            SpinnerPattern::Radar => Some(Self::Search),
+            SpinnerPattern::Orbit => Some(Self::Wait),
+            _ => None,
+        }
+    }
+}
+
+/// The outline motion shown in a frame: `amount` eases from 0 to 1 when it starts and back when it
+/// ends; `time` runs in seconds.
+#[derive(Debug, Clone, Copy)]
+pub struct OutlineFrame {
+    pub motion: OutlineMotion,
+    pub amount: f64,
+    pub time: f64,
+}
+
 pub struct EngineFrame {
     pub position: Vec2,
     pub rotation: Vec3,
@@ -334,6 +367,7 @@ pub struct EngineFrame {
     pub eyes: [FaceEye; 2],
     pub eye_scales: [f64; 2],
     pub spinner: Option<SpinnerFrame>,
+    pub outline: Option<OutlineFrame>,
 }
 
 #[inline(always)]
@@ -383,6 +417,11 @@ pub struct AvatarEngine {
     started: bool,
     compact: bool,
     handover: bool,
+    outline_states: bool,
+    outline: Option<OutlineMotion>,
+    outline_shown: Option<OutlineMotion>,
+    outline_amount: Spring,
+    outline_time: f64,
 
     // Morphing fields
     morph_name: Option<&'static str>,
@@ -439,6 +478,11 @@ impl AvatarEngine {
             started: false,
             compact,
             handover: true,
+            outline_states: false,
+            outline: None,
+            outline_shown: None,
+            outline_amount: Spring { at: 0.0, speed: 0.0 },
+            outline_time: 0.0,
             morph_name: None,
             morph_pattern: None,
             morph_current: None,
@@ -473,6 +517,12 @@ impl AvatarEngine {
 
     pub fn set_compact(&mut self, compact: bool) {
         self.compact = compact;
+    }
+
+    /// Whether thinking, searching and waiting move the outline instead of turning into a spinner.
+    /// Applies from the next state set.
+    pub fn set_outline_states(&mut self, on: bool) {
+        self.outline_states = on;
     }
 
     pub fn set_face(&mut self, face: Option<&str>) {
@@ -538,7 +588,18 @@ impl AvatarEngine {
     pub fn set_state_index(&mut self, idx: u8) {
         let st = &STATES[idx as usize];
         self.state = Some(idx);
-        self.set_morph(st.morph, st.spinner);
+        let motion = if self.outline_states {
+            OutlineMotion::of(st.spinner)
+        } else {
+            None
+        };
+        if motion.is_some() {
+            self.set_morph(None, None);
+            self.outline_shown = motion;
+        } else {
+            self.set_morph(st.morph, st.spinner);
+        }
+        self.outline = motion;
         self.held_face = if st.face >= 0 {
             Some(st.face as u8)
         } else {
@@ -871,6 +932,15 @@ impl AvatarEngine {
             self.morph_amount = Spring { at: 0.0, speed: 0.0 };
         }
 
+        // Outline motion
+        self.outline_time += step;
+        self.outline_amount
+            .pull(if self.outline.is_some() { 1.0 } else { 0.0 }, 9.0, step);
+        if self.outline.is_none() && self.outline_amount.at < 0.001 {
+            self.outline_shown = None;
+            self.outline_amount = Spring { at: 0.0, speed: 0.0 };
+        }
+
         // Player
         let clip_rate = 1.0 - clamp(self.morph_amount.at, 0.0, 1.0);
         if self.playing {
@@ -1135,6 +1205,11 @@ impl AvatarEngine {
             eyes,
             eye_scales,
             spinner,
+            outline: self.outline_shown.map(|motion| OutlineFrame {
+                motion,
+                amount: clamp(self.outline_amount.at, 0.0, 1.0),
+                time: self.outline_time,
+            }),
         }
     }
 

@@ -13,12 +13,11 @@ import { Window } from 'nsh/desktop';
 import {
   COLORS,
   DEFAULT_COLOR,
-  DEFAULT_PRESET,
   encodeAvatarSeed,
-  PRESETS,
+  RANDOM_COLORS,
   type ColorId,
-  type PresetId,
 } from './src/avatar/presets.js';
+import { DEFAULT_SHAPE, SHAPES, type ShapeId } from './src/avatar/shapes.js';
 import {
   FACE_LABELS,
   FACE_OPTIONS,
@@ -65,7 +64,7 @@ const DARK: Palette = {
 };
 
 function App() {
-  const preset = signal<PresetId>(DEFAULT_PRESET);
+  const preset = signal<ShapeId>(DEFAULT_SHAPE);
   const color = signal<ColorId>(DEFAULT_COLOR);
   const lifecycleState = signal<LifecycleStateId>('idle');
   const stateSeq = signal(0);
@@ -92,7 +91,7 @@ function App() {
   const seedText = computed(() => encodeAvatarSeed(preset(), color()));
   const liveStateLabel = computed(() => {
     const st = liveStatus();
-    if (st.dragging) return '3D 旋转中';
+    if (st.dragging) return '转头中';
     return LIFECYCLE_LABELS[st.state] ?? st.state;
   });
   const liveDetailLabel = computed(() => {
@@ -113,8 +112,8 @@ function App() {
   };
 
   const randomize = () => {
-    const nextPreset = PRESETS[Math.floor(Math.random() * PRESETS.length)]!;
-    const nextColor = COLORS[Math.floor(Math.random() * COLORS.length)]!;
+    const nextPreset = SHAPES[Math.floor(Math.random() * SHAPES.length)]!;
+    const nextColor = RANDOM_COLORS[Math.floor(Math.random() * RANDOM_COLORS.length)]!;
     preset.set(nextPreset.id);
     color.set(nextColor.id);
   };
@@ -148,7 +147,7 @@ function App() {
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Text style={{ fontSize: 16, fontWeight: '700', color: pal().ink }}>etavatar</Text>
-          <Text style={{ fontSize: 12, color: pal().muted }}>3D 个性化</Text>
+          <Text style={{ fontSize: 12, color: pal().muted }}>个性化</Text>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -198,7 +197,7 @@ function App() {
             paddingVertical: compact() ? 24 : 32,
           }}
         >
-          {/* Left Stage: Hero 3D live avatar + Lifecycle + Face preview + Gestures */}
+          {/* Left Stage: Hero live avatar + Lifecycle + Face preview + Gestures */}
           <View
             style={{
               flexGrow: compact() ? 0 : 1,
@@ -245,7 +244,7 @@ function App() {
                 </Text>
               </View>
               <Text style={{ fontSize: 11, color: pal().muted }}>
-                按住拖拽可 3D 旋转，松手自动平滑回正
+                按住拖拽转头，松手自动回正
               </Text>
             </View>
 
@@ -365,7 +364,7 @@ function App() {
             </View>
           </View>
 
-          {/* Right Panel: 9 3D Presets + 9 Dopamine Colors */}
+          {/* Right Panel: Shapes + Colors */}
           <View
             style={{
               width: compact() ? '100%' : 340,
@@ -378,7 +377,7 @@ function App() {
               backgroundColor: pal().surface,
             }}
           >
-            {/* 9 3D Presets (3x3) */}
+            {/* Shapes */}
             <View style={{ gap: 10 }}>
               <Text style={{ fontSize: 13, fontWeight: '600', color: pal().ink }}>形状</Text>
               <View
@@ -388,7 +387,7 @@ function App() {
                   gap: 8,
                 }}
               >
-                <Each of={PRESETS}>
+                <Each of={SHAPES}>
                   {(item) => {
                     const selected = computed(() => preset() === item().id);
                     return (

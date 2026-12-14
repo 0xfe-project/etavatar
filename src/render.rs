@@ -6,7 +6,7 @@ use nsh_core::canvas::{LineCap, LineJoin};
 use nsh_core::prelude::*;
 
 use crate::data::{ColorDef, PresetDef};
-use crate::engine::{EngineFrame, REST_ZOOM};
+use crate::engine::{EngineFrame, REST_ZOOM, SpinnerFrame};
 use crate::faces::{MAX_EYE_POINTS, eye_outline, eye_point_on_face, eye_reach};
 use crate::math::{
     Vec2, frame_orientation, mul_quat, quat_from_euler, radians, rotate_quat,
@@ -276,7 +276,7 @@ impl RenderSink for HeadlessSink {
     }
 }
 
-fn emit_smooth_closed<S: RenderSink>(sink: &mut S, pts: &[Vec2]) {
+pub(crate) fn emit_smooth_closed<S: RenderSink>(sink: &mut S, pts: &[Vec2]) {
     let n = pts.len();
     if n < 3 {
         return;
@@ -331,22 +331,31 @@ fn emit_surface_path<S: RenderSink>(sink: &mut S, pose: &PoseTransform, surface:
     emit_smooth_closed(sink, &pts[..n]);
 }
 
-fn emit_eye<S: RenderSink>(
+/// How an eye is drawn on top of what the frame asks: `size_gain` times its size, `lids` shut
+/// (0 open, 1 closed).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EyeLook {
+    pub size_gain: f64,
+    pub lids: f64,
+}
+
+pub(crate) fn emit_eye<S: RenderSink>(
     sink: &mut S,
     preset: &PresetDef,
     front_sampler: &FrontSampler,
     pose: &PoseTransform,
     frame: &EngineFrame,
     index: usize,
+    look: EyeLook,
 ) {
     let build = &preset.face;
     let face_radius = preset.primary.width.min(preset.primary.height) * 0.5;
     let side = if index == 0 { -1.0 } else { 1.0 };
     let eye = &frame.eyes[index];
-    let size = frame.eye_scales[index] * frame.eye_size;
+    let size = frame.eye_scales[index] * frame.eye_size * look.size_gain;
 
     let mut raw = [[0.0; 2]; MAX_EYE_POINTS];
-    let n = eye_outline(eye, size, frame.lids, &mut raw);
+    let n = eye_outline(eye, size, look.lids, &mut raw);
     if n < 3 {
         return;
     }
@@ -378,6 +387,231 @@ fn emit_eye<S: RenderSink>(
     }
 }
 
+/// The marks of a spinner, drawn behind the body.
+pub(crate) fn emit_spinner_marks<S: RenderSink>(
+    sink: &mut S,
+    sp: &SpinnerFrame,
+    frame_opacity: f64,
+    color: &ColorDef,
+    body_radius: f64,
+) {
+    for i in 0..sp.mark_count {
+        match sp.marks[i] {
+            SpinnerMark::None => {}
+            SpinnerMark::Disc {
+                x,
+                y,
+                radius,
+                opacity,
+            } => {
+                let op = opacity * frame_opacity;
+                if op <= 0.001 {
+                    continue;
+                }
+                sink.save();
+                sink.global_alpha(op as f32);
+                sink.fill_rgb(color.body_rgb);
+                sink.begin_path();
+                sink.arc(
+                    (x * body_radius) as f32,
+                    (y * body_radius) as f32,
+                    (radius * body_radius) as f32,
+                    0.0,
+                    (2.0 * PI) as f32,
+                );
+                sink.close_path();
+                sink.fill();
+                sink.restore();
+            }
+            SpinnerMark::Ring {
+                x,
+                y,
+                radius,
+                width: rw,
+                opacity,
+                share,
+            } => {
+                let op = opacity * frame_opacity;
+                if op <= 0.001 || share <= 0.001 {
+                    continue;
+                }
+                sink.save();
+                sink.global_alpha(op as f32);
+                sink.stroke_rgb(color.body_rgb);
+                sink.line_width((rw * body_radius) as f32);
+                sink.line_round();
+                sink.begin_path();
+                let start = (-PI * 0.5) as f32;
+                let end = if share >= 0.999 {
+                    (1.5 * PI) as f32
+                } else {
+                    (-PI * 0.5 + share * 2.0 * PI) as f32
+                };
+                sink.arc(
+                    (x * body_radius) as f32,
+                    (y * body_radius) as f32,
+                    (radius * body_radius) as f32,
+                    start,
+                    end,
+                );
+                sink.stroke();
+                sink.restore();
+            }
+            SpinnerMark::Line {
+                points,
+                len,
+                width: lw,
+                opacity,
+            } => {
+                let op = opacity * frame_opacity;
+                if op <= 0.001 || len < 2 {
+                    continue;
+                }
+                sink.save();
+                sink.global_alpha(op as f32);
+                sink.stroke_rgb(color.body_rgb);
+                sink.line_width((lw * body_radius) as f32);
+                sink.line_round();
+                sink.begin_path();
+                sink.move_to(
+                    (points[0][0] * body_radius) as f32,
+                    (points[0][1] * body_radius) as f32,
+                );
+                for p in &points[1..len] {
+                    sink.line_to((p[0] * body_radius) as f32, (p[1] * body_radius) as f32);
+                }
+                sink.stroke();
+                sink.restore();
+            }
+            SpinnerMark::Bar {
+                x,
+                y,
+                top,
+                bottom,
+                height: bh,
+                turn,
+                about,
+                scale: bscale,
+                opacity,
+            } => {
+                let op = opacity * frame_opacity;
+                if op <= 0.001 {
+                    continue;
+                }
+                let top_r = top * 0.5;
+                let bot_r = bottom * 0.5;
+                let reach = bh * 0.5;
+                let tr = radians(turn);
+                let cos_t = tr.cos();
+                let sin_t = tr.sin();
+                sink.save();
+                sink.global_alpha(op as f32);
+                sink.fill_rgb(color.body_rgb);
+                sink.begin_path();
+                let mut first = true;
+                for step in 0..=BAR_END_STEPS {
+                    let a = PI + (step as f64 / BAR_END_STEPS as f64) * PI;
+                    let lx = top_r * a.cos();
+                    let ly = -reach + top_r + top_r * a.sin();
+                    let px = x + lx * bscale - about[0];
+                    let py = y + ly * bscale - about[1];
+                    let tx = (about[0] + px * cos_t - py * sin_t) * body_radius;
+                    let ty = (about[1] + px * sin_t + py * cos_t) * body_radius;
+                    if first {
+                        sink.move_to(tx as f32, ty as f32);
+                        first = false;
+                    } else {
+                        sink.line_to(tx as f32, ty as f32);
+                    }
+                }
+                for step in 0..=BAR_END_STEPS {
+                    let a = (step as f64 / BAR_END_STEPS as f64) * PI;
+                    let lx = bot_r * a.cos();
+                    let ly = reach - bot_r + bot_r * a.sin();
+                    let px = x + lx * bscale - about[0];
+                    let py = y + ly * bscale - about[1];
+                    let tx = (about[0] + px * cos_t - py * sin_t) * body_radius;
+                    let ty = (about[1] + px * sin_t + py * cos_t) * body_radius;
+                    sink.line_to(tx as f32, ty as f32);
+                }
+                sink.close_path();
+                sink.fill();
+                sink.restore();
+            }
+        }
+    }
+}
+
+/// The transform of the moved body group: zoom, squash and position, or the spinner's while it
+/// takes the body's place. `half_height` is how far the body reaches below its centre.
+pub(crate) fn scene_transform(frame: &EngineFrame, body_radius: f64, half_height: f64) -> [f32; 6] {
+    if let Some(ref sp) = frame.spinner {
+        let left = 1.0 - sp.amount;
+        let base = frame.zoom / REST_ZOOM;
+        let sz = base * left + sp.core.radius * sp.amount;
+        let turn = radians(sp.core.turn);
+        let ct = turn.cos();
+        let st = turn.sin();
+        [
+            (sz * frame.squash[0] * ct) as f32,
+            (sz * frame.squash[0] * st) as f32,
+            (-sz * frame.squash[1] * st) as f32,
+            (sz * frame.squash[1] * ct) as f32,
+            ((base * frame.position[0] + sp.core.x) * body_radius) as f32,
+            ((-base * frame.position[1] + sp.core.y) * body_radius) as f32,
+        ]
+    } else {
+        let sz = frame.zoom / REST_ZOOM;
+        let anchored = -frame.squash_anchor * (1.0 - frame.squash[1]) * half_height;
+        [
+            (sz * frame.squash[0]) as f32,
+            0.0,
+            0.0,
+            (sz * frame.squash[1]) as f32,
+            (sz * frame.position[0] * body_radius) as f32,
+            (sz * (-frame.position[1] * body_radius + anchored)) as f32,
+        ]
+    }
+}
+
+/// The spinner's core, the disc or drop the body turns into.
+pub(crate) fn emit_spinner_core<S: RenderSink>(
+    sink: &mut S,
+    sp: &SpinnerFrame,
+    scene_opacity: f64,
+    round: f64,
+    color: &ColorDef,
+    body_radius: f64,
+) {
+    if round > 0.001 {
+        sink.save();
+        sink.global_alpha((scene_opacity * round) as f32);
+        sink.fill_rgb(color.body_rgb);
+        sink.begin_path();
+        if sp.core.drop {
+            let disc = body_radius * DROP_DISC;
+            let lean = (disc / body_radius).acos();
+            let x = disc * lean.sin();
+            let y = disc * lean.cos();
+            sink.move_to(0.0, body_radius as f32);
+            sink.line_to(x as f32, y as f32);
+            sink.arc(
+                0.0,
+                0.0,
+                disc as f32,
+                (PI * 0.5 - lean) as f32,
+                (PI * 0.5 + lean - 2.0 * PI) as f32,
+            );
+            sink.close_path();
+        } else {
+            sink.arc(0.0, 0.0, body_radius as f32, 0.0, (2.0 * PI) as f32);
+            sink.close_path();
+        }
+        sink.fill();
+        sink.restore();
+    }
+}
+
 pub fn render_avatar_frame<S: RenderSink>(
     sink: &mut S,
     width: f64,
@@ -402,182 +636,11 @@ pub fn render_avatar_frame<S: RenderSink>(
 
     // 1. Spinner marks drawn behind the body
     if let Some(ref sp) = frame.spinner {
-        for i in 0..sp.mark_count {
-            match sp.marks[i] {
-                SpinnerMark::None => {}
-                SpinnerMark::Disc {
-                    x,
-                    y,
-                    radius,
-                    opacity,
-                } => {
-                    let op = opacity * frame.opacity;
-                    if op <= 0.001 {
-                        continue;
-                    }
-                    sink.save();
-                    sink.global_alpha(op as f32);
-                    sink.fill_rgb(color.body_rgb);
-                    sink.begin_path();
-                    sink.arc(
-                        (x * body_radius) as f32,
-                        (y * body_radius) as f32,
-                        (radius * body_radius) as f32,
-                        0.0,
-                        (2.0 * PI) as f32,
-                    );
-                    sink.close_path();
-                    sink.fill();
-                    sink.restore();
-                }
-                SpinnerMark::Ring {
-                    x,
-                    y,
-                    radius,
-                    width: rw,
-                    opacity,
-                    share,
-                } => {
-                    let op = opacity * frame.opacity;
-                    if op <= 0.001 || share <= 0.001 {
-                        continue;
-                    }
-                    sink.save();
-                    sink.global_alpha(op as f32);
-                    sink.stroke_rgb(color.body_rgb);
-                    sink.line_width((rw * body_radius) as f32);
-                    sink.line_round();
-                    sink.begin_path();
-                    let start = (-PI * 0.5) as f32;
-                    let end = if share >= 0.999 {
-                        (1.5 * PI) as f32
-                    } else {
-                        (-PI * 0.5 + share * 2.0 * PI) as f32
-                    };
-                    sink.arc(
-                        (x * body_radius) as f32,
-                        (y * body_radius) as f32,
-                        (radius * body_radius) as f32,
-                        start,
-                        end,
-                    );
-                    sink.stroke();
-                    sink.restore();
-                }
-                SpinnerMark::Line {
-                    points,
-                    len,
-                    width: lw,
-                    opacity,
-                } => {
-                    let op = opacity * frame.opacity;
-                    if op <= 0.001 || len < 2 {
-                        continue;
-                    }
-                    sink.save();
-                    sink.global_alpha(op as f32);
-                    sink.stroke_rgb(color.body_rgb);
-                    sink.line_width((lw * body_radius) as f32);
-                    sink.line_round();
-                    sink.begin_path();
-                    sink.move_to(
-                        (points[0][0] * body_radius) as f32,
-                        (points[0][1] * body_radius) as f32,
-                    );
-                    for p in &points[1..len] {
-                        sink.line_to((p[0] * body_radius) as f32, (p[1] * body_radius) as f32);
-                    }
-                    sink.stroke();
-                    sink.restore();
-                }
-                SpinnerMark::Bar {
-                    x,
-                    y,
-                    top,
-                    bottom,
-                    height: bh,
-                    turn,
-                    about,
-                    scale: bscale,
-                    opacity,
-                } => {
-                    let op = opacity * frame.opacity;
-                    if op <= 0.001 {
-                        continue;
-                    }
-                    let top_r = top * 0.5;
-                    let bot_r = bottom * 0.5;
-                    let reach = bh * 0.5;
-                    let tr = radians(turn);
-                    let cos_t = tr.cos();
-                    let sin_t = tr.sin();
-                    sink.save();
-                    sink.global_alpha(op as f32);
-                    sink.fill_rgb(color.body_rgb);
-                    sink.begin_path();
-                    let mut first = true;
-                    for step in 0..=BAR_END_STEPS {
-                        let a = PI + (step as f64 / BAR_END_STEPS as f64) * PI;
-                        let lx = top_r * a.cos();
-                        let ly = -reach + top_r + top_r * a.sin();
-                        let px = x + lx * bscale - about[0];
-                        let py = y + ly * bscale - about[1];
-                        let tx = (about[0] + px * cos_t - py * sin_t) * body_radius;
-                        let ty = (about[1] + px * sin_t + py * cos_t) * body_radius;
-                        if first {
-                            sink.move_to(tx as f32, ty as f32);
-                            first = false;
-                        } else {
-                            sink.line_to(tx as f32, ty as f32);
-                        }
-                    }
-                    for step in 0..=BAR_END_STEPS {
-                        let a = (step as f64 / BAR_END_STEPS as f64) * PI;
-                        let lx = bot_r * a.cos();
-                        let ly = reach - bot_r + bot_r * a.sin();
-                        let px = x + lx * bscale - about[0];
-                        let py = y + ly * bscale - about[1];
-                        let tx = (about[0] + px * cos_t - py * sin_t) * body_radius;
-                        let ty = (about[1] + px * sin_t + py * cos_t) * body_radius;
-                        sink.line_to(tx as f32, ty as f32);
-                    }
-                    sink.close_path();
-                    sink.fill();
-                    sink.restore();
-                }
-            }
-        }
+        emit_spinner_marks(sink, sp, frame.opacity, color, body_radius);
     }
 
     // 2. Scene transform for moved body group
-    let transform: [f32; 6] = if let Some(ref sp) = frame.spinner {
-        let left = 1.0 - sp.amount;
-        let base = frame.zoom / REST_ZOOM;
-        let sz = base * left + sp.core.radius * sp.amount;
-        let turn = radians(sp.core.turn);
-        let ct = turn.cos();
-        let st = turn.sin();
-        [
-            (sz * frame.squash[0] * ct) as f32,
-            (sz * frame.squash[0] * st) as f32,
-            (-sz * frame.squash[1] * st) as f32,
-            (sz * frame.squash[1] * ct) as f32,
-            ((base * frame.position[0] + sp.core.x) * body_radius) as f32,
-            ((-base * frame.position[1] + sp.core.y) * body_radius) as f32,
-        ]
-    } else {
-        let sz = frame.zoom / REST_ZOOM;
-        let anchored =
-            -frame.squash_anchor * (1.0 - frame.squash[1]) * (preset.primary.height * 0.5);
-        [
-            (sz * frame.squash[0]) as f32,
-            0.0,
-            0.0,
-            (sz * frame.squash[1]) as f32,
-            (sz * frame.position[0] * body_radius) as f32,
-            (sz * (-frame.position[1] * body_radius + anchored)) as f32,
-        ]
-    };
+    let transform = scene_transform(frame, body_radius, preset.primary.height * 0.5);
 
     sink.save();
     sink.global_alpha(scene_opacity as f32);
@@ -674,13 +737,17 @@ pub fn render_avatar_frame<S: RenderSink>(
             .unwrap_or(false);
         if !faceless {
             let front_sampler = FrontSampler::new(&preset.primary);
+            let look = EyeLook {
+                size_gain: 1.0,
+                lids: frame.lids,
+            };
             sink.save();
             // Current path is still the head silhouette from `emit_surface_path` above.
             sink.clip();
             sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
             sink.fill_rgb(color.eye_rgb);
-            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 0);
-            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 1);
+            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 0, look);
+            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 1, look);
             sink.restore();
         }
     }
@@ -709,33 +776,7 @@ pub fn render_avatar_frame<S: RenderSink>(
 
     // 7. Spinner core disc / drop
     if let Some(ref sp) = frame.spinner {
-        if round > 0.001 {
-            sink.save();
-            sink.global_alpha((scene_opacity * round) as f32);
-            sink.fill_rgb(color.body_rgb);
-            sink.begin_path();
-            if sp.core.drop {
-                let disc = body_radius * DROP_DISC;
-                let lean = (disc / body_radius).acos();
-                let x = disc * lean.sin();
-                let y = disc * lean.cos();
-                sink.move_to(0.0, body_radius as f32);
-                sink.line_to(x as f32, y as f32);
-                sink.arc(
-                    0.0,
-                    0.0,
-                    disc as f32,
-                    (PI * 0.5 - lean) as f32,
-                    (PI * 0.5 + lean - 2.0 * PI) as f32,
-                );
-                sink.close_path();
-            } else {
-                sink.arc(0.0, 0.0, body_radius as f32, 0.0, (2.0 * PI) as f32);
-                sink.close_path();
-            }
-            sink.fill();
-            sink.restore();
-        }
+        emit_spinner_core(sink, sp, scene_opacity, round, color, body_radius);
     }
 
     sink.restore();
