@@ -1,22 +1,28 @@
 //! The flat avatar: a silhouette from `shapes.rs` in one colour, with the engine's eyes.
 //!
 //! The engine still drives everything: zoom, squash, position, gestures, the head's turn, faces,
-//! blinks. The head's roll turns the silhouette; its yaw narrows it a little. The eyes are drawn as
-//! the round preset draws them, on a sphere the size of the body, so they move as the head turns,
-//! and are clipped to the silhouette. In thinking, searching and waiting the silhouette itself
-//! moves (see [`OutlineMotion`]); other states that turn into a spinner still do.
+//! blinks. The body is a solid built from the silhouette: its smooth core is a pebble with a flat
+//! front, and what sticks out of the core (ears, petals, corners, tips) is a thin plate through its
+//! middle. The solid turns with the head and is drawn as its outline in one flat colour, so a turned
+//! bear's ears close up behind the head and a nodding head shows its top. The eyes sit on the
+//! core's front, keep their shape from the round preset, and pass round its edge as the head
+//! turns. In thinking, searching and waiting the silhouette itself moves (see [`OutlineMotion`]);
+//! other states that turn into a spinner still do.
 
 use std::f64::consts::PI;
 
-use crate::data::{ColorDef, PRESETS, preset_index};
+use crate::data::{ColorDef, PRESETS, PresetDef, preset_index};
 use crate::engine::{EngineFrame, OutlineFrame, OutlineMotion};
-use crate::math::{RAD_TO_DEG, Vec2, frame_orientation, quat_to_euler};
+use crate::faces::{MAX_EYE_POINTS, eye_outline, eye_point_on_face, eye_reach};
+use crate::math::{
+    Vec2, frame_orientation, mul_quat, quat_from_axis_angle, quat_to_euler, rotate_quat,
+};
 use crate::render::{
-    EyeLook, RenderSink, emit_eye, emit_smooth_closed, emit_spinner_core, emit_spinner_marks,
+    EYE_CLEARANCE, RenderSink, emit_smooth_closed, emit_spinner_core, emit_spinner_marks,
     scene_transform,
 };
 use crate::shapes::{SHAPE_SAMPLES, ShapeDef};
-use crate::surfaces::{FrontSampler, PoseTransform};
+use crate::surfaces::PoseTransform;
 
 const VIEWBOX_SIZE: f64 = 360.0;
 const TAU: f64 = 2.0 * PI;
@@ -25,11 +31,20 @@ const BODY_RADIUS: f64 = 120.0;
 /// The eyes at this share of the size the round preset draws them, which puts them near the first
 /// version's proportions on a flat body.
 const EYE_GAIN: f64 = 0.6;
-/// How much of the head's nod and turn the eyes follow. The silhouette does not turn in depth, so
-/// eyes that followed all of it would slide off the face.
-const EYE_TURN: f64 = 0.4;
-/// Points along the drawn outline.
-const OUTLINE_POINTS: usize = 96;
+/// The core's half depth, in body radii.
+const DEPTH: f64 = 0.6;
+/// The plate's half depth, as a share of the core's.
+const PLATE: f64 = 0.6;
+/// How flat the core's front is: the exponent of its profile, 2 for an ellipse.
+const FRONT: f64 = 3.0;
+/// The core follows the silhouette averaged over this many radians either side.
+const CORE_SPAN: f64 = 0.3;
+/// Cuts through the solid it is sampled with, front to back.
+const SLICES: usize = 21;
+/// Points sampled along each cut.
+const SLICE_POINTS: usize = 192;
+/// Directions the turned outline is measured in, and points along the drawn outline.
+const OUTLINE_POINTS: usize = 128;
 
 /// The silhouette's radius at `angle`, between its samples.
 fn radius_at(shape: &ShapeDef, angle: f64) -> f64 {
@@ -175,24 +190,17 @@ pub fn render_flat_frame<S: RenderSink>(
 
     if round < 0.999 {
         let head = frame_orientation(frame.rotation, frame.orientation);
-        let [pitch, yaw, roll] = quat_to_euler(head);
-        let turn = roll + motion.turn;
-        let narrow = 0.9 + 0.1 * yaw.cos().abs();
-        let (cos_t, sin_t) = (turn.cos(), turn.sin());
-        let shift = motion.shift * BODY_RADIUS;
+        let turn = quat_to_euler(head)[2] + motion.turn;
+        let pose = PoseTransform::new(
+            mul_quat(quat_from_axis_angle([0.0, 0.0, 1.0], motion.turn), head),
+            [0.0, 0.0, 0.0],
+            face.face.perspective,
+        );
+        sink.save();
+        sink.translate((motion.shift * BODY_RADIUS) as f32, 0.0);
 
-        let mut pts = [[0.0; 2]; OUTLINE_POINTS];
-        for (i, pt) in pts.iter_mut().enumerate() {
-            let a = i as f64 / OUTLINE_POINTS as f64 * TAU;
-            let r = Motion::radius(frame.outline, shape, a) * BODY_RADIUS;
-            let x = a.cos() * r * motion.squash;
-            let y = a.sin() * r / motion.squash;
-            *pt = [
-                (x * cos_t - y * sin_t) * narrow + shift,
-                x * sin_t + y * cos_t,
-            ];
-        }
-
+        let solid = Solid::of(shape, frame.outline);
+        let pts = solid.outline(&pose, motion.squash);
         sink.fill_rgb(color.body_rgb);
         emit_smooth_closed(sink, &pts);
         sink.fill();
@@ -214,9 +222,9 @@ pub fn render_flat_frame<S: RenderSink>(
                     sink.global_alpha((scene_opacity * opacity) as f32);
                     sink.fill_rgb(color.eye_rgb);
                     sink.begin_path();
-                    sink.move_to(shift as f32, 0.0);
+                    sink.move_to(0.0, 0.0);
                     sink.arc(
-                        shift as f32,
+                        0.0,
                         0.0,
                         (BODY_RADIUS * 1.6) as f32,
                         (at - 0.45) as f32,
@@ -227,29 +235,19 @@ pub fn render_flat_frame<S: RenderSink>(
                     sink.restore();
                 }
             }
-            sink.translate(
-                (shift + motion.look[0] * BODY_RADIUS) as f32,
-                (motion.look[1] * BODY_RADIUS) as f32,
-            );
-            let eye_head = frame_orientation(
-                [
-                    pitch * EYE_TURN * RAD_TO_DEG,
-                    yaw * EYE_TURN * RAD_TO_DEG,
-                    roll * RAD_TO_DEG,
-                ],
-                None,
-            );
-            let pose = PoseTransform::new(eye_head, [0.0, 0.0, 0.0], face.face.perspective);
-            let sampler = FrontSampler::new(&face.primary);
-            let look = EyeLook {
-                size_gain: EYE_GAIN,
+            let eyes = EyeSet {
+                face,
+                pose: &pose,
+                solid: &solid,
+                look: motion.look,
                 lids: frame.lids.max(motion.lids),
             };
             sink.fill_rgb(color.eye_rgb);
-            emit_eye(sink, face, &sampler, &pose, frame, 0, look);
-            emit_eye(sink, face, &sampler, &pose, frame, 1, look);
+            eyes.emit(sink, frame, 0);
+            eyes.emit(sink, frame, 1);
             sink.restore();
         }
+        sink.restore();
     }
 
     if let Some(ref sp) = frame.spinner {
@@ -258,4 +256,296 @@ pub fn render_flat_frame<S: RenderSink>(
 
     sink.restore();
     sink.restore();
+}
+
+/// The body as a solid: the silhouette's radii this frame, and its smooth core's.
+struct Solid {
+    radii: [f64; SLICE_POINTS],
+    core: [f64; SLICE_POINTS],
+}
+
+impl Solid {
+    fn of(shape: &ShapeDef, outline: Option<OutlineFrame>) -> Solid {
+        let mut radii = [0.0f64; SLICE_POINTS];
+        for (i, r) in radii.iter_mut().enumerate() {
+            let a = i as f64 / SLICE_POINTS as f64 * TAU;
+            *r = Motion::radius(outline, shape, a) * BODY_RADIUS;
+        }
+        Solid {
+            core: core_of(&radii),
+            radii,
+        }
+    }
+
+    /// The core's radius at `angle`, between its samples.
+    fn core_at(&self, angle: f64) -> f64 {
+        let t = (angle / TAU).rem_euclid(1.0) * SLICE_POINTS as f64;
+        let i = t.floor() as usize % SLICE_POINTS;
+        let f = t - t.floor();
+        self.core[i] * (1.0 - f) + self.core[(i + 1) % SLICE_POINTS] * f
+    }
+
+    /// The outline of the turned solid: the farthest any of its cuts reaches in each direction
+    /// from the centre. Every cut is star-shaped round the centre, so their union is too.
+    fn outline(&self, pose: &PoseTransform, squash: f64) -> [Vec2; OUTLINE_POINTS] {
+        let (radii, core) = (&self.radii, &self.core);
+        let mut reach = [0.0f64; OUTLINE_POINTS];
+        for s in 0..SLICES {
+            let along = -1.0 + (2 * s + 1) as f64 / SLICES as f64;
+            let core_size = (1.0 - along.abs().powf(FRONT)).powf(1.0 / FRONT);
+            let plate = along.abs() / PLATE;
+            let plate_size = if plate < 1.0 {
+                (1.0 - plate * plate).sqrt()
+            } else {
+                0.0
+            };
+            let z = along * DEPTH * BODY_RADIUS;
+            for i in 0..SLICE_POINTS {
+                let a = i as f64 / SLICE_POINTS as f64 * TAU;
+                let r = core[i] * core_size + (radii[i] - core[i]) * plate_size;
+                let [x, y] = pose.project_local([a.cos() * r * squash, a.sin() * r / squash, z]);
+                let bin = ((y.atan2(x) / TAU).rem_euclid(1.0) * OUTLINE_POINTS as f64).round()
+                    as usize
+                    % OUTLINE_POINTS;
+                reach[bin] = reach[bin].max(x.hypot(y));
+            }
+        }
+        // A direction no sample landed in (the solid seen edge-on) takes its neighbours' reach.
+        for i in 0..OUTLINE_POINTS {
+            if reach[i] == 0.0 {
+                let prev = reach[(i + OUTLINE_POINTS - 1) % OUTLINE_POINTS];
+                let next = reach[(i + 1) % OUTLINE_POINTS];
+                reach[i] = prev.max(next);
+            }
+        }
+        // Neighbouring cuts leave a ripple where their edges meet; a light average smooths it.
+        let mut pts = [[0.0; 2]; OUTLINE_POINTS];
+        for (i, pt) in pts.iter_mut().enumerate() {
+            let a = i as f64 / OUTLINE_POINTS as f64 * TAU;
+            let prev = reach[(i + OUTLINE_POINTS - 1) % OUTLINE_POINTS];
+            let next = reach[(i + 1) % OUTLINE_POINTS];
+            let r = 0.5 * reach[i] + 0.25 * (prev + next);
+            *pt = [a.cos() * r, a.sin() * r];
+        }
+        pts
+    }
+}
+
+/// The smooth core under a silhouette: its radii averaged over `CORE_SPAN` either side, never past
+/// the silhouette itself.
+fn core_of(radii: &[f64; SLICE_POINTS]) -> [f64; SLICE_POINTS] {
+    let span = (CORE_SPAN / TAU * SLICE_POINTS as f64).round() as usize;
+    let width = (2 * span + 1) as f64;
+    let mut sum: f64 = (0..=2 * span)
+        .map(|k| radii[(k + SLICE_POINTS - span) % SLICE_POINTS])
+        .sum();
+    let mut core = [0.0f64; SLICE_POINTS];
+    for i in 0..SLICE_POINTS {
+        core[i] = (sum / width).min(radii[i]);
+        sum +=
+            radii[(i + span + 1) % SLICE_POINTS] - radii[(i + SLICE_POINTS - span) % SLICE_POINTS];
+    }
+    core
+}
+
+/// The eyes on the solid's front.
+struct EyeSet<'a> {
+    face: &'a PresetDef,
+    pose: &'a PoseTransform,
+    solid: &'a Solid,
+    /// Where the eyes look, in body radii.
+    look: Vec2,
+    lids: f64,
+}
+
+impl EyeSet<'_> {
+    /// The point of the core's front over `(x, y)`, and its normal. Past the core's rim it is the
+    /// plate through the middle.
+    fn front(&self, x: f64, y: f64) -> ([f64; 3], [f64; 3]) {
+        let rho = x.hypot(y).max(1e-6);
+        let rim = self.solid.core_at(y.atan2(x));
+        let depth = DEPTH * BODY_RADIUS;
+        let u = (rho / rim).min(1.0);
+        let w = (1.0 - u.powf(FRONT)).max(0.0).powf(1.0 / FRONT);
+        let slope = u.powf(FRONT - 1.0) / rim;
+        let normal = [
+            slope * x / rho,
+            slope * y / rho,
+            w.powf(FRONT - 1.0) / depth,
+        ];
+        ([x, y, depth * w], normal)
+    }
+
+    fn emit<S: RenderSink>(&self, sink: &mut S, frame: &EngineFrame, index: usize) {
+        let build = &self.face.face;
+        let face_radius = self.face.primary.width.min(self.face.primary.height) * 0.5;
+        let side = if index == 0 { -1.0 } else { 1.0 };
+        let size = frame.eye_scales[index] * frame.eye_size * EYE_GAIN;
+
+        let mut raw = [[0.0; 2]; MAX_EYE_POINTS];
+        let n = eye_outline(&frame.eyes[index], size, self.lids, &mut raw);
+        if n < 3 {
+            return;
+        }
+        let mut innermost = f64::INFINITY;
+        for &[ox, _] in &raw[..n] {
+            innermost = innermost.min(ox * build.eye_width);
+        }
+        let clear = (EYE_CLEARANCE - (eye_reach(build.eye_gap) + innermost)).max(0.0);
+
+        let mut projected = [[0.0; 2]; MAX_EYE_POINTS];
+        let mut facing = 0.0;
+        for i in 0..n {
+            let [ox, oy] = raw[i];
+            let [fx, fy] = eye_point_on_face(
+                side,
+                ox * build.eye_width + clear,
+                oy * build.eye_height,
+                build.eye_gap,
+            );
+            let (point, normal) = self.front(
+                (fx + self.look[0]) * face_radius,
+                (fy + build.eye_shift_y + self.look[1]) * face_radius,
+            );
+            projected[i] = self.pose.project_local(point);
+            facing += rotate_quat(self.pose.orientation, normal)[2];
+        }
+        if facing > 0.0 {
+            emit_smooth_closed(sink, &projected[..n]);
+            sink.fill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::COLORS;
+    use crate::engine::{AvatarEngine, FreePose, seed_of_name};
+    use crate::render::render_avatar_frame;
+    use crate::shapes::{SHAPES, shape_index};
+
+    /// Records the points of every filled path.
+    #[derive(Default)]
+    struct Fills {
+        path: Vec<Vec2>,
+        filled: Vec<Vec<Vec2>>,
+    }
+
+    impl RenderSink for Fills {
+        fn save(&mut self) {}
+        fn restore(&mut self) {}
+        fn translate(&mut self, _: f32, _: f32) {}
+        fn scale(&mut self, _: f32, _: f32) {}
+        fn transform(&mut self, _: [f32; 6]) {}
+        fn global_alpha(&mut self, _: f32) {}
+        fn fill_rgb(&mut self, _: [u8; 3]) {}
+        fn stroke_rgb(&mut self, _: [u8; 3]) {}
+        fn line_width(&mut self, _: f32) {}
+        fn line_round(&mut self) {}
+        fn begin_path(&mut self) {
+            self.path.clear();
+        }
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.path.push([x as f64, y as f64]);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.path.push([x as f64, y as f64]);
+        }
+        fn cubic_to(&mut self, _: f32, _: f32, _: f32, _: f32, x: f32, y: f32) {
+            self.path.push([x as f64, y as f64]);
+        }
+        fn ellipse(&mut self, cx: f32, cy: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+            self.path.push([cx as f64, cy as f64]);
+        }
+        fn arc(&mut self, cx: f32, cy: f32, _: f32, _: f32, _: f32) {
+            self.path.push([cx as f64, cy as f64]);
+        }
+        fn close_path(&mut self) {}
+        fn fill(&mut self) {
+            self.filled.push(self.path.clone());
+        }
+        fn stroke(&mut self) {}
+        fn clip(&mut self) {}
+    }
+
+    fn inside(poly: &[Vec2], [x, y]: Vec2) -> bool {
+        let mut hit = false;
+        for i in 0..poly.len() {
+            let [ax, ay] = poly[i];
+            let [bx, by] = poly[(i + 1) % poly.len()];
+            if (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax) {
+                hit = !hit;
+            }
+        }
+        hit
+    }
+
+    fn mean_y(points: &[Vec2]) -> f64 {
+        points.iter().map(|p| p[1]).sum::<f64>() / points.len() as f64
+    }
+
+    fn posed(id: &str, rotation: [f64; 3]) -> AvatarEngine {
+        let mut eng = AvatarEngine::new(seed_of_name(id), false);
+        eng.set_outline_states(true);
+        eng.set_state("idle");
+        eng.set_pose(Some(FreePose {
+            rotation: Some(rotation),
+            orientation: None,
+            position: Some([0.0, 0.0]),
+            zoom: None,
+        }));
+        for _ in 0..90 {
+            eng.advance(1.0 / 60.0);
+        }
+        eng
+    }
+
+    #[test]
+    fn turned_eyes_stay_inside_the_outline() {
+        for shape in &SHAPES {
+            for rotation in [
+                [0.0, 0.0, 0.0],
+                [0.0, -60.0, 0.0],
+                [0.0, 60.0, 0.0],
+                [-30.0, 0.0, 0.0],
+                [30.0, 0.0, 0.0],
+            ] {
+                let eng = posed(shape.id, rotation);
+                let mut fills = Fills::default();
+                render_flat_frame(&mut fills, 300.0, 300.0, shape, &eng.frame(), &COLORS[0]);
+                let (body, eyes) = fills.filled.split_first().expect("a body");
+                assert!(!eyes.is_empty(), "{} at {rotation:?} has no eye", shape.id);
+                for eye in eyes {
+                    for &p in eye {
+                        // 1% for the outline's sampling at the edge an eye is passing.
+                        assert!(
+                            inside(body, [p[0] / 1.01, p[1] / 1.01]),
+                            "{} at {rotation:?}: eye at {p:?}",
+                            shape.id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn eyes_follow_a_nod_the_way_the_3d_head_does() {
+        let shape = &SHAPES[shape_index("circle")];
+        let round = &PRESETS[preset_index("strobi")];
+        let eye_y = |pitch: f64, flat: bool| {
+            let eng = posed(shape.id, [pitch, 0.0, 0.0]);
+            let mut fills = Fills::default();
+            if flat {
+                render_flat_frame(&mut fills, 300.0, 300.0, shape, &eng.frame(), &COLORS[0]);
+            } else {
+                render_avatar_frame(&mut fills, 300.0, 300.0, round, &eng.frame(), &COLORS[0]);
+            }
+            mean_y(fills.filled.last().expect("an eye"))
+        };
+        let flat = eye_y(30.0, true) - eye_y(-30.0, true);
+        let volume = eye_y(30.0, false) - eye_y(-30.0, false);
+        assert!(flat * volume > 0.0, "flat {flat}, 3D {volume}");
+    }
 }
