@@ -21,12 +21,16 @@ use std::rc::Rc;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::data::{COLORS, color_index};
+use crate::data::{COLORS, PRESETS, color_index, preset_index};
 use crate::engine::{AvatarEngine, FreePose, seed_of_name};
 use crate::flat::render_flat_frame;
 use crate::math::{RAD_TO_DEG, frame_orientation, quat_to_euler};
-use crate::render::PainterSink;
+use crate::render::{PainterSink, render_avatar_frame};
 use crate::shapes::{SHAPES, shape_index};
+
+fn is_3d_mode(mode: &str) -> bool {
+    mode.eq_ignore_ascii_case("3d")
+}
 
 /// What the nshm exports to TSX, imported from `etavatar`.
 #[native_module("etavatar")]
@@ -63,7 +67,9 @@ struct AvatarRuntime {
 /// Props for [`NativeAvatar`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct NativeAvatarProps {
-    /// Shape id (`claude`, `circle`, `pebble`, ..., see `shapes.rs`).
+    /// Render mode: `"3d"` (3D projected presets) or `"2d"` / `"flat"` (2D flat silhouettes).
+    pub mode: Prop<SharedString>,
+    /// Preset id (3D: `sunee`..`onee`; 2D: `claude`..`onigiri`).
     pub preset: Prop<SharedString>,
     /// Dopamine color id (`coral`, `tangerine`, `lemon`, `mint`, `sky`, `grape`, `berry`, `obsidian`, ...).
     pub color: Prop<SharedString>,
@@ -105,10 +111,11 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let initial_compact = props.compact.get();
     let initial_frozen = props.frozen.get();
 
+    let initial_is_3d = is_3d_mode(props.mode.get().as_ref());
     let mut eng = AvatarEngine::new(seed_of_name(initial_preset.as_ref()), initial_compact);
     eng.set_handover(props.handover.get());
     eng.set_compact(initial_compact);
-    eng.set_outline_states(true);
+    eng.set_outline_states(!initial_is_3d);
     eng.set_state(props.state.get().as_ref());
     let f_init = props.face.get();
     eng.set_face(if f_init.is_empty() {
@@ -157,21 +164,28 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         }
     };
 
-    // React to lifecycle state changes & replay triggers
+    // React to render mode, lifecycle state changes & replay triggers
     {
         let rt = Rc::clone(&rt);
+        let mode_prop = props.mode.clone();
         let state_prop = props.state.clone();
         let state_seq_prop = props.state_seq.clone();
         let frozen_prop = props.frozen.clone();
         let emit_status = emit_status.clone();
         effect(move || {
+            let is_3d = is_3d_mode(mode_prop.get().as_ref());
             let st = state_prop.get();
             let _seq = state_seq_prop.get();
-            if frozen_prop.get() {
-                return;
+            {
+                let mut r = rt.borrow_mut();
+                r.engine.set_outline_states(!is_3d);
+                if !frozen_prop.get() {
+                    r.engine.set_state(st.as_ref());
+                }
             }
-            rt.borrow_mut().engine.set_state(st.as_ref());
-            emit_status();
+            if !frozen_prop.get() {
+                emit_status();
+            }
             bump();
         });
     }
@@ -307,6 +321,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         }
     };
 
+    let mode_prop = props.mode.clone();
     let preset_prop = props.preset.clone();
     let color_prop = props.color.clone();
     let size_prop = props.size.clone();
@@ -325,12 +340,18 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let mut el = canvas(move || {
         let _ = tick.get();
         let side = size_prop.get();
-        let sid = shape_index(preset_prop.get().as_ref());
+        let is_3d = is_3d_mode(mode_prop.get().as_ref());
         let cid = color_index(color_prop.get().as_ref());
         let r = rt_draw.borrow();
         let frame = r.engine.frame();
         let mut sink = PainterSink::new();
-        render_flat_frame(&mut sink, side, side, &SHAPES[sid], &frame, &COLORS[cid]);
+        if is_3d {
+            let pid = preset_index(preset_prop.get().as_ref());
+            render_avatar_frame(&mut sink, side, side, &PRESETS[pid], &frame, &COLORS[cid]);
+        } else {
+            let sid = shape_index(preset_prop.get().as_ref());
+            render_flat_frame(&mut sink, side, side, &SHAPES[sid], &frame, &COLORS[cid]);
+        }
         sink.finish()
     })
     .w(move || px(size_w.get() as f32))
@@ -565,6 +586,15 @@ mod tests {
         }
         assert!(sink.ops > 10_000);
         assert!(sink.checksum.is_finite());
+    }
+
+    #[test]
+    fn mode_parses_3d_vs_2d() {
+        assert!(is_3d_mode("3d"));
+        assert!(is_3d_mode("3D"));
+        assert!(!is_3d_mode("2d"));
+        assert!(!is_3d_mode("flat"));
+        assert!(!is_3d_mode(""));
     }
 
     #[test]

@@ -13,11 +13,17 @@ import { Window } from 'nsh/desktop';
 import {
   COLORS,
   DEFAULT_COLOR,
+  DEFAULT_MODE,
+  DEFAULT_PRESET,
   encodeAvatarSeed,
+  mapPresetForMode,
+  PRESETS,
   RANDOM_COLORS,
+  type AvatarMode,
+  type AvatarPresetId,
   type ColorId,
 } from './src/avatar/presets.js';
-import { DEFAULT_SHAPE, SHAPES, type ShapeId } from './src/avatar/shapes.js';
+import { SHAPES } from './src/avatar/shapes.js';
 import {
   FACE_LABELS,
   FACE_OPTIONS,
@@ -63,8 +69,14 @@ const DARK: Palette = {
   pillBg: '#1C1C20',
 };
 
+const MODE_OPTIONS: { id: AvatarMode; label: string }[] = [
+  { id: '3d', label: '3D 立体' },
+  { id: '2d', label: '2D 平面' },
+];
+
 function App() {
-  const preset = signal<ShapeId>(DEFAULT_SHAPE);
+  const mode = signal<AvatarMode>(DEFAULT_MODE);
+  const preset = signal<AvatarPresetId>(DEFAULT_PRESET);
   const color = signal<ColorId>(DEFAULT_COLOR);
   const lifecycleState = signal<LifecycleStateId>('idle');
   const stateSeq = signal(0);
@@ -88,7 +100,8 @@ function App() {
     return Math.max(230, Math.min(340, Math.floor(Math.min(w - 460, h - 250))));
   });
 
-  const seedText = computed(() => encodeAvatarSeed(preset(), color()));
+  const activeShapes = computed<readonly { id: AvatarPresetId; label: string }[]>(() => (mode() === '3d' ? PRESETS : SHAPES));
+  const seedText = computed(() => encodeAvatarSeed(preset(), color(), mode()));
   const liveStateLabel = computed(() => {
     const st = liveStatus();
     if (st.dragging) return '转头中';
@@ -111,8 +124,15 @@ function App() {
     gesture.set({ id, seq: nextSeq });
   };
 
+  const switchMode = (nextMode: AvatarMode) => {
+    if (nextMode === mode()) return;
+    preset.set(mapPresetForMode(preset(), nextMode));
+    mode.set(nextMode);
+  };
+
   const randomize = () => {
-    const nextPreset = SHAPES[Math.floor(Math.random() * SHAPES.length)]!;
+    const pool = mode() === '3d' ? PRESETS : SHAPES;
+    const nextPreset = pool[Math.floor(Math.random() * pool.length)]!;
     const nextColor = RANDOM_COLORS[Math.floor(Math.random() * RANDOM_COLORS.length)]!;
     preset.set(nextPreset.id);
     color.set(nextColor.id);
@@ -209,6 +229,7 @@ function App() {
             }}
           >
             <Etavatar
+              mode={mode}
               preset={preset}
               color={color}
               state={lifecycleState}
@@ -377,6 +398,50 @@ function App() {
               backgroundColor: pal().surface,
             }}
           >
+            {/* Render Mode (3D / 2D) */}
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: pal().ink }}>风格</Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  gap: 8,
+                }}
+              >
+                <Each of={MODE_OPTIONS}>
+                  {(item) => {
+                    const selected = computed(() => mode() === item().id);
+                    return (
+                      <View
+                        onPress={() => switchMode(item().id)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 8,
+                          paddingHorizontal: 12,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: selected() ? pal().activeBg : pal().line,
+                          backgroundColor: selected() ? pal().activeBg : pal().paper,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: selected() ? '600' : '500',
+                            color: selected() ? pal().activeInk : pal().ink,
+                          }}
+                        >
+                          {item().label}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </View>
+
             {/* Shapes */}
             <View style={{ gap: 10 }}>
               <Text style={{ fontSize: 13, fontWeight: '600', color: pal().ink }}>形状</Text>
@@ -387,7 +452,7 @@ function App() {
                   gap: 8,
                 }}
               >
-                <Each of={SHAPES}>
+                <Each of={activeShapes()} key={(item) => item.id}>
                   {(item) => {
                     const selected = computed(() => preset() === item().id);
                     return (
@@ -408,6 +473,7 @@ function App() {
                         }}
                       >
                         <Etavatar
+                          mode={mode}
                           preset={() => item().id}
                           color={color}
                           size={() => 54}

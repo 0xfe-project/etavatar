@@ -16,6 +16,7 @@ Then import `NativeAvatar` from `'etavatar'`:
 import { NativeAvatar } from 'etavatar';
 
 <NativeAvatar
+  mode="3d"
   preset="sunee"
   color="coral"
   state="idle"

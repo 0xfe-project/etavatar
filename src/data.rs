@@ -97,8 +97,35 @@ static PRESET_NODES_7: [BodyNodeDef; 2] = [
 ];
 static PRESET_NODES_8: [BodyNodeDef; 0] = [
 ];
+static PRESET_NODES_9: [BodyNodeDef; 0] = [
+];
+static PRESET_NODES_10: [BodyNodeDef; 0] = [
+];
+static PRESET_NODES_11: [BodyNodeDef; 5] = [
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 82.0, height: 92.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [-58.0, 74.0, 2.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 84.0, height: 98.0, depth: 78.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [0.0, 80.0, 14.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 82.0, height: 92.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [58.0, 74.0, 2.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 78.0, height: 90.0, depth: 74.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [-34.0, 74.0, -44.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 78.0, height: 90.0, depth: 74.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [34.0, 74.0, -44.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+];
+static PRESET_NODES_12: [BodyNodeDef; 2] = [
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 158.0, height: 146.0, depth: 144.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [-62.0, 14.0, -4.0], rotation: [0.0, 0.0, -18.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 158.0, height: 146.0, depth: 144.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [62.0, 14.0, -4.0], rotation: [0.0, 0.0, 18.0], follows_head: true },
+];
+static PRESET_NODES_13: [BodyNodeDef; 5] = [
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 122.0, height: 122.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [0.0, -78.0, -12.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 122.0, height: 122.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [74.182, -24.103, -12.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 122.0, height: 122.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [45.847, 63.103, -12.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 122.0, height: 122.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [-45.847, 63.103, -12.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Sphere, width: 122.0, height: 122.0, depth: 76.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [-74.182, -24.103, -12.0], rotation: [0.0, 0.0, 0.0], follows_head: true },
+];
+static PRESET_NODES_14: [BodyNodeDef; 0] = [
+];
+static PRESET_NODES_15: [BodyNodeDef; 1] = [
+    BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Capsule, width: 26.0, height: 54.0, depth: 26.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [12.0, 124.0, -10.0], rotation: [0.0, 0.0, -22.0], follows_head: true },
+];
 
-pub const PRESETS: [PresetDef; 9] = [
+pub const PRESETS: [PresetDef; 16] = [
     PresetDef {
         id: "sunee",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 182.957, height: 185.548, depth: 100.012, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
@@ -153,6 +180,48 @@ pub const PRESETS: [PresetDef; 9] = [
         nodes: &PRESET_NODES_8,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: 0.205, perspective: 1.0 },
     },
+    PresetDef {
+        id: "triangle",
+        primary: SurfaceConfig { kind: SurfaceType::Cone, width: 256.0, height: 245.0, depth: 220.0, roundness: 0.0, morph_roundness: 0.25, tip_roundness: 0.85, base_roundness: 0.95, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_9,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: 0.16, perspective: 1.0 },
+    },
+    PresetDef {
+        id: "hexagon",
+        primary: SurfaceConfig { kind: SurfaceType::Hexagon, width: 248.0, height: 240.0, depth: 165.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_10,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.04, perspective: 1.0 },
+    },
+    PresetDef {
+        id: "ghost",
+        primary: SurfaceConfig { kind: SurfaceType::Capsule, width: 196.0, height: 215.0, depth: 182.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_11,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.14, perspective: 1.0 },
+    },
+    PresetDef {
+        id: "bean",
+        primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 175.0, height: 152.0, depth: 146.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_12,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.06, perspective: 1.0 },
+    },
+    PresetDef {
+        id: "flower",
+        primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 156.0, height: 156.0, depth: 116.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_13,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.04, perspective: 1.0 },
+    },
+    PresetDef {
+        id: "diamond",
+        primary: SurfaceConfig { kind: SurfaceType::Diamond, width: 245.0, height: 265.0, depth: 215.0, roundness: 0.75, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_14,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.02, perspective: 1.0 },
+    },
+    PresetDef {
+        id: "leaf",
+        primary: SurfaceConfig { kind: SurfaceType::Diamond, width: 196.0, height: 256.0, depth: 132.0, roundness: 1.15, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &PRESET_NODES_15,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.04, perspective: 1.0 },
+    },
 ];
 
 pub fn preset_index(id: &str) -> usize {
@@ -166,6 +235,13 @@ pub fn preset_index(id: &str) -> usize {
         "freddy" => 6,
         "kirby" => 7,
         "onee" => 8,
+        "triangle" => 9,
+        "hexagon" => 10,
+        "ghost" => 11,
+        "bean" => 12,
+        "flower" => 13,
+        "diamond" => 14,
+        "leaf" => 15,
         _ => 0,
     }
 }

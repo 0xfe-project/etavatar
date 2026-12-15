@@ -26,6 +26,7 @@ pub enum SurfaceType {
     Cone,
     Diamond,
     Trapezoid,
+    Hexagon,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -445,6 +446,62 @@ pub fn compute_silhouette(
                 out[i] = project_point(pw, pose.perspective);
             }
         }
+        SurfaceType::Hexagon => {
+            // Rounded 3D hexagonal cushion: Minkowski sum of a regular hexagon in XY
+            // with a 3D ellipsoid bevel so all 6 faces and edges stay smooth and convex.
+            let bevel = clamp(c.roundness * 0.25, 0.08, 0.45);
+            let core_rx = rx * (1.0 - bevel);
+            let core_ry = ry * (1.0 - bevel);
+            let core_rz = rz * 0.28;
+            let pad_rx = rx * bevel;
+            let pad_ry = ry * bevel;
+            let pad_rz = rz * 0.72;
+            const HEX_VERTS: [[f64; 2]; 6] = [
+                [1.0, 0.0],
+                [0.5, 0.8660254037844386],
+                [-0.5, 0.8660254037844386],
+                [-1.0, 0.0],
+                [-0.5, -0.8660254037844386],
+                [0.5, -0.8660254037844386],
+            ];
+            let support_hex = |d: Vec3| -> Vec3 {
+                let mut best_dot = f64::NEG_INFINITY;
+                let mut best_x = core_rx;
+                let mut best_y = 0.0;
+                for v in HEX_VERTS {
+                    let vx = core_rx * v[0];
+                    let vy = core_ry * v[1];
+                    let dot = vx * d[0] + vy * d[1];
+                    if dot > best_dot {
+                        best_dot = dot;
+                        best_x = vx;
+                        best_y = vy;
+                    }
+                }
+                let best_z = if d[2] >= 0.0 { core_rz } else { -core_rz };
+                let denom = ((pad_rx * d[0]).powi(2)
+                    + (pad_ry * d[1]).powi(2)
+                    + (pad_rz * d[2]).powi(2))
+                .sqrt()
+                .max(1e-12);
+                [
+                    best_x + pad_rx * pad_rx * d[0] / denom,
+                    best_y + pad_ry * pad_ry * d[1] / denom,
+                    best_z + pad_rz * pad_rz * d[2] / denom,
+                ]
+            };
+            for i in 0..SILHOUETTE_SAMPLES {
+                let [dx, dy] = SILHOUETTE_DIRS[i];
+                let d0 = pose.world_dir_to_local([dx, dy, 0.0]);
+                let mut pw = pose.transform_point(support_hex(d0));
+                if fl != 0.0 {
+                    let dz = (dx * pw[0] + dy * pw[1]) / (fl - pw[2]).max(1.0);
+                    let d1 = pose.world_dir_to_local([dx, dy, dz]);
+                    pw = pose.transform_point(support_hex(d1));
+                }
+                out[i] = project_point(pw, pose.perspective);
+            }
+        }
         SurfaceType::Capsule => {
             let ry_cap = rx.min(ry);
             let straight = (ry - ry_cap).max(0.0);
@@ -640,7 +697,10 @@ impl FrontSampler {
     #[inline(always)]
     pub fn sample(&self, x: f64, y: f64) -> SurfaceSample {
         match self.kind {
-            SurfaceType::Sphere | SurfaceType::Mickey | SurfaceType::Trapezoid => {
+            SurfaceType::Sphere
+            | SurfaceType::Mickey
+            | SurfaceType::Trapezoid
+            | SurfaceType::Hexagon => {
                 self.ellipsoid(x, y, self.ry, 0.0)
             }
             SurfaceType::Capsule => {

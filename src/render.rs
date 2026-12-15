@@ -18,7 +18,7 @@ use crate::surfaces::{
 };
 
 const VIEWBOX_SIZE: f64 = 360.0;
-pub(crate) const EYE_CLEARANCE: f64 = 0.02;
+const EYE_CLEARANCE: f64 = 0.02;
 const DROP_DISC: f64 = 0.77;
 const BAR_END_STEPS: usize = 10;
 const ACCESSORY_FRONT_CROSSING_RATIO: f64 = 0.1;
@@ -331,22 +331,31 @@ fn emit_surface_path<S: RenderSink>(sink: &mut S, pose: &PoseTransform, surface:
     emit_smooth_closed(sink, &pts[..n]);
 }
 
-fn emit_eye<S: RenderSink>(
+/// How an eye is drawn on top of what the frame asks: `size_gain` times its size, `lids` shut
+/// (0 open, 1 closed).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EyeLook {
+    pub size_gain: f64,
+    pub lids: f64,
+}
+
+pub(crate) fn emit_eye<S: RenderSink>(
     sink: &mut S,
     preset: &PresetDef,
     front_sampler: &FrontSampler,
     pose: &PoseTransform,
     frame: &EngineFrame,
     index: usize,
+    look: EyeLook,
 ) {
     let build = &preset.face;
     let face_radius = preset.primary.width.min(preset.primary.height) * 0.5;
     let side = if index == 0 { -1.0 } else { 1.0 };
     let eye = &frame.eyes[index];
-    let size = frame.eye_scales[index] * frame.eye_size;
+    let size = frame.eye_scales[index] * frame.eye_size * look.size_gain;
 
     let mut raw = [[0.0; 2]; MAX_EYE_POINTS];
-    let n = eye_outline(eye, size, frame.lids, &mut raw);
+    let n = eye_outline(eye, size, look.lids, &mut raw);
     if n < 3 {
         return;
     }
@@ -728,13 +737,17 @@ pub fn render_avatar_frame<S: RenderSink>(
             .unwrap_or(false);
         if !faceless {
             let front_sampler = FrontSampler::new(&preset.primary);
+            let look = EyeLook {
+                size_gain: 1.0,
+                lids: frame.lids,
+            };
             sink.save();
             // Current path is still the head silhouette from `emit_surface_path` above.
             sink.clip();
             sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
             sink.fill_rgb(color.eye_rgb);
-            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 0);
-            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 1);
+            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 0, look);
+            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 1, look);
             sink.restore();
         }
     }

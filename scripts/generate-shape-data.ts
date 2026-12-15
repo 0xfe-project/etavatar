@@ -8,13 +8,6 @@
  * of the body radius. Sharing one form lets any silhouette turn into any other point by point, and
  * lets the outline motions of the thinking, searching and waiting states warp any of them alike.
  *
- * A silhouette can also name parts that stand off its body, such as a bear's ears: each is an
- * ellipsoid (an ellipse in the outline, with a thickness and a place front to back), so that a
- * turned head shows them passing in front of and behind each other. `body` is then the outline
- * without them, and is the whole solid's core; otherwise it is the whole outline. `depth` is the
- * body's half thickness and `front` how flat its front and sides are: the whole exponent of its
- * profile front to back.
- *
  * Run with `bun scripts/generate-shape-data.ts` after changing a silhouette below.
  */
 
@@ -32,47 +25,6 @@ interface Point {
 interface Circle extends Point {
   r: number;
 }
-
-/** A part standing off the body: an ellipsoid centred at (`x`, `y`, `z`), `z` front (+) to back
- * (−), with half-axes `rx`, `ry`, `rz`. */
-interface Part extends Point {
-  z: number;
-  rx: number;
-  ry: number;
-  rz: number;
-}
-
-/** A silhouette with parts. */
-interface WithParts {
-  body: number[];
-  parts: Part[];
-  depth: number;
-  front: number;
-  /** The largest radius of the whole outline after scaling. */
-  max: number;
-}
-
-/** The far crossing of each ray with a union of ellipses. */
-function unionOfEllipses(parts: Part[]): number[] {
-  return ANGLES.map((a) => {
-    const dx = Math.cos(a);
-    const dy = Math.sin(a);
-    let best = 0;
-    for (const p of parts) {
-      const qa = (dx / p.rx) ** 2 + (dy / p.ry) ** 2;
-      const qb = -2 * ((dx * p.x) / p.rx ** 2 + (dy * p.y) / p.ry ** 2);
-      const qc = (p.x / p.rx) ** 2 + (p.y / p.ry) ** 2 - 1;
-      const disc = qb * qb - 4 * qa * qc;
-      if (disc >= 0) best = Math.max(best, (-qb + Math.sqrt(disc)) / (2 * qa));
-    }
-    return best;
-  });
-}
-
-/** A body's half thickness in body radii, and how flat its front and sides are, unless its shape
- * says otherwise. */
-const DEPTH = 0.6;
-const FRONT = 3;
 
 function normalize(radii: number[], max = 1): number[] {
   const peak = Math.max(...radii);
@@ -181,7 +133,7 @@ function roundedPolygon(sides: number, radius: number, rc: number, rotationDeg: 
 const union = (...profiles: number[][]) =>
   ANGLES.map((_, i) => Math.max(...profiles.map((r) => r[i]!)));
 
-const OUTLINES: Record<ShapeId, () => number[] | WithParts> = {
+const OUTLINES: Record<ShapeId, () => number[]> = {
   claude: () =>
     normalize(
       unionOfCircles([
@@ -224,19 +176,17 @@ const OUTLINES: Record<ShapeId, () => number[] | WithParts> = {
       fromPolygon(hullOfCircles({ x: 0, y: 0.28, r: 0.66 }, { x: 0, y: -0.96, r: 0.05 })),
       1.04
     ),
-  // The 3D bear's head, ears and tuft, scaled to a head 0.92 wide: a rounded box, two flat discs
-  // on its top corners and a knob between them, all a little behind the head's middle.
-  bear: () => ({
-    body: superellipseAt(4.9, 0, 0, 0.92, 0.79),
-    parts: [
-      { x: -0.86, y: -0.76, z: -0.19, rx: 0.43, ry: 0.43, rz: 0.2 },
-      { x: 0.86, y: -0.76, z: -0.19, rx: 0.43, ry: 0.43, rz: 0.2 },
-      { x: 0, y: -0.76, z: -0.19, rx: 0.31, ry: 0.33, rz: 0.38 },
-    ],
-    depth: 0.66,
-    front: 5,
-    max: 1.32,
-  }),
+  bear: () =>
+    normalize(
+      union(
+        superellipseAt(3.4, 0, 0.12, 0.92, 0.8),
+        unionOfCircles([
+          { x: -0.6, y: -0.6, r: 0.27 },
+          { x: 0.6, y: -0.6, r: 0.27 },
+        ])
+      ),
+      1.06
+    ),
   ghost: () =>
     normalize(
       ANGLES.map((a) => {
@@ -292,69 +242,19 @@ const out: string[] = [
   '',
   `pub const SHAPE_SAMPLES: usize = ${SHAPE_SAMPLES};`,
   '',
-  '/// A part standing off the body, such as an ear: an ellipsoid, in body radii.',
-  'pub struct ShapePart {',
-  '    /// Its centre; `z` runs front (+) to back (−).',
-  '    pub centre: [f32; 3],',
-  '    /// Its half-axes.',
-  '    pub axes: [f32; 3],',
-  '}',
-  '',
   'pub struct ShapeDef {',
   "    pub id: &'static str,",
-  '    /// The whole outline.',
   '    pub radii: [f32; SHAPE_SAMPLES],',
-  '    /// The outline without its parts.',
-  '    pub body: [f32; SHAPE_SAMPLES],',
-  "    pub parts: &'static [ShapePart],",
-  "    /// The body's half thickness.",
-  '    pub depth: f32,',
-  "    /// How flat the body's front and sides are: the exponent of its profile front to back.",
-  '    pub front: i32,',
   '}',
   '',
   `pub static SHAPES: [ShapeDef; ${SHAPES.length}] = [`,
 ];
 
 for (const shape of SHAPES) {
-  const made = OUTLINES[shape.id]();
-  let radii: number[];
-  let body: number[];
-  let parts: Part[] = [];
-  let depth = DEPTH;
-  let front = FRONT;
-  if (Array.isArray(made)) {
-    radii = body = made;
-  } else {
-    const whole = union(made.body, unionOfEllipses(made.parts));
-    const k = made.max / Math.max(...whole);
-    radii = whole.map((r) => r * k);
-    body = made.body.map((r) => r * k);
-    parts = made.parts.map((p) => ({
-      x: p.x * k,
-      y: p.y * k,
-      z: p.z * k,
-      rx: p.rx * k,
-      ry: p.ry * k,
-      rz: p.rz * k,
-    }));
-    depth = made.depth * k;
-    front = made.front;
-  }
+  const radii = OUTLINES[shape.id]();
   out.push('    ShapeDef {');
   out.push(`        id: "${shape.id}",`);
   out.push(`        radii: [${radii.map(f).join(', ')}],`);
-  out.push(`        body: [${body.map(f).join(', ')}],`);
-  out.push(
-    `        parts: &[${parts
-      .map(
-        (p) =>
-          `ShapePart { centre: [${f(p.x)}, ${f(p.y)}, ${f(p.z)}], axes: [${f(p.rx)}, ${f(p.ry)}, ${f(p.rz)}] }`
-      )
-      .join(', ')}],`
-  );
-  out.push(`        depth: ${f(depth)},`);
-  out.push(`        front: ${front},`);
   out.push('    },');
 }
 

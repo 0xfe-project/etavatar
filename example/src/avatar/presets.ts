@@ -1,5 +1,55 @@
 import { DEFAULT_SHAPE, SHAPE_BY_ID, SHAPES, type ShapeId } from './shapes.js';
 
+export type AvatarMode = '3d' | '2d';
+export const DEFAULT_MODE: AvatarMode = '3d';
+
+export type PresetId =
+  | 'sunee'
+  | 'strobi'
+  | 'kirby'
+  | 'cubee'
+  | 'nova'
+  | 'triangle'
+  | 'hexagon'
+  | 'cloudee'
+  | 'citrus'
+  | 'freddy'
+  | 'ghost'
+  | 'bean'
+  | 'flower'
+  | 'diamond'
+  | 'leaf'
+  | 'onee';
+
+export type AvatarPresetId = PresetId | ShapeId;
+
+export interface AvatarPreset {
+  id: PresetId;
+  label: string;
+}
+
+export const PRESETS: AvatarPreset[] = [
+  { id: 'sunee', label: '太阳花' },
+  { id: 'strobi', label: '圆球' },
+  { id: 'kirby', label: '团子' },
+  { id: 'cubee', label: '方糖' },
+  { id: 'nova', label: '胶囊' },
+  { id: 'triangle', label: '三角' },
+  { id: 'hexagon', label: '六边形' },
+  { id: 'cloudee', label: '云朵' },
+  { id: 'citrus', label: '水滴' },
+  { id: 'freddy', label: '小熊' },
+  { id: 'ghost', label: '幽灵' },
+  { id: 'bean', label: '豆子' },
+  { id: 'flower', label: '花朵' },
+  { id: 'diamond', label: '菱形' },
+  { id: 'leaf', label: '叶子' },
+  { id: 'onee', label: '饭团' },
+];
+
+export const PRESET_BY_ID = new Map<string, AvatarPreset>(PRESETS.map((p) => [p.id, p]));
+export const DEFAULT_PRESET: PresetId = 'sunee';
+
 export type ColorId =
   | 'coral'
   | 'strawberry'
@@ -36,22 +86,61 @@ export const DEFAULT_COLOR: ColorId = 'coral';
 /** The colours a random draw takes: all but obsidian, the ink tone. */
 export const RANDOM_COLORS: AvatarColor[] = COLORS.filter((c) => c.id !== 'obsidian');
 
-export function encodeAvatarSeed(shape: ShapeId, color: ColorId): string {
-  return `etavatar:v3:${shape}:${color}`;
-}
-
-/** The 3D presets of the second version, and the silhouettes that take their place. */
-const V2_PRESET_TO_SHAPE: Record<string, ShapeId> = {
+/** Exact 1-to-1 mapping between 3D presets and 2D flat silhouettes. */
+export const V2_PRESET_TO_SHAPE: Record<PresetId, ShapeId> = {
   sunee: 'claude',
   strobi: 'circle',
-  cloudee: 'cloud',
-  cubee: 'squircle',
-  citrus: 'droplet',
-  nova: 'capsule',
-  freddy: 'bear',
   kirby: 'pebble',
+  cubee: 'squircle',
+  nova: 'capsule',
+  triangle: 'triangle',
+  hexagon: 'hexagon',
+  cloudee: 'cloud',
+  citrus: 'droplet',
+  freddy: 'bear',
+  ghost: 'ghost',
+  bean: 'bean',
+  flower: 'flower',
+  diamond: 'diamond',
+  leaf: 'leaf',
   onee: 'onigiri',
 };
+
+export const SHAPE_TO_V2_PRESET: Record<ShapeId, PresetId> = {
+  claude: 'sunee',
+  circle: 'strobi',
+  pebble: 'kirby',
+  squircle: 'cubee',
+  capsule: 'nova',
+  triangle: 'triangle',
+  hexagon: 'hexagon',
+  cloud: 'cloudee',
+  droplet: 'citrus',
+  bear: 'freddy',
+  ghost: 'ghost',
+  bean: 'bean',
+  flower: 'flower',
+  diamond: 'diamond',
+  leaf: 'leaf',
+  onigiri: 'onee',
+};
+
+export function mapPresetForMode(current: AvatarPresetId, targetMode: AvatarMode): AvatarPresetId {
+  if (targetMode === '3d') {
+    if (PRESET_BY_ID.has(current)) return current as PresetId;
+    return SHAPE_TO_V2_PRESET[current as ShapeId] ?? DEFAULT_PRESET;
+  }
+  if (SHAPE_BY_ID.has(current)) return current as ShapeId;
+  return V2_PRESET_TO_SHAPE[current as PresetId] ?? DEFAULT_SHAPE;
+}
+
+export function encodeAvatarSeed(
+  preset: AvatarPresetId,
+  color: ColorId,
+  mode: AvatarMode = '2d'
+): string {
+  return mode === '3d' ? `etavatar:v2:${preset}:${color}` : `etavatar:v3:${preset}:${color}`;
+}
 
 function fnv1a(input: string): number {
   let h = 2166136261;
@@ -63,25 +152,34 @@ function fnv1a(input: string): number {
 }
 
 /**
- * The shape and colour a seed names. `etavatar:v3` and `etavatar:v1` seeds name a shape directly,
- * `etavatar:v2` seeds a 3D preset, mapped to its silhouette; any other string is hashed into a shape
- * and a colour of a random draw.
+ * The mode, preset/shape and colour a seed names.
+ * - `etavatar:v2:<preset>:<color>` -> 3D mode
+ * - `etavatar:v3:<shape>:<color>` / `etavatar:v1:<shape>:<color>` -> 2D mode
+ * - Any other string is hashed deterministically.
  */
-export function decodeAvatarSeed(seed?: string | null): { shape: ShapeId; color: ColorId } {
-  if (!seed) return { shape: DEFAULT_SHAPE, color: DEFAULT_COLOR };
+export function decodeAvatarSeed(seed?: string | null): {
+  mode: AvatarMode;
+  preset: AvatarPresetId;
+  shape: ShapeId;
+  color: ColorId;
+} {
+  if (!seed) {
+    return { mode: DEFAULT_MODE, preset: DEFAULT_PRESET, shape: DEFAULT_SHAPE, color: DEFAULT_COLOR };
+  }
   const parts = seed.split(':');
   if (parts[0] === 'etavatar' && parts.length >= 4) {
     const color = COLOR_BY_ID.has(parts[3]!) ? (parts[3] as ColorId) : DEFAULT_COLOR;
+    if (parts[1] === 'v2') {
+      const preset = PRESET_BY_ID.has(parts[2]!) ? (parts[2] as PresetId) : DEFAULT_PRESET;
+      return { mode: '3d', preset, shape: V2_PRESET_TO_SHAPE[preset], color };
+    }
     if (parts[1] === 'v3' || parts[1] === 'v1') {
       const shape = SHAPE_BY_ID.has(parts[2]!) ? (parts[2] as ShapeId) : DEFAULT_SHAPE;
-      return { shape, color };
-    }
-    if (parts[1] === 'v2') {
-      return { shape: V2_PRESET_TO_SHAPE[parts[2]!] ?? DEFAULT_SHAPE, color };
+      return { mode: '2d', preset: shape, shape, color };
     }
   }
   const h = fnv1a(seed);
   const shape = SHAPES[h % SHAPES.length]!.id;
   const color = RANDOM_COLORS[Math.floor(h / SHAPES.length) % RANDOM_COLORS.length]!.id;
-  return { shape, color };
+  return { mode: '2d', preset: shape, shape, color };
 }
