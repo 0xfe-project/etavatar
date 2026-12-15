@@ -315,25 +315,14 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let frozen_prop = props.frozen.clone();
 
     let rt_draw = Rc::clone(&rt);
-    let rt_down = Rc::clone(&rt);
-    let rt_move = Rc::clone(&rt);
-    let rt_leave = Rc::clone(&rt);
-
     let size_w = size_prop.clone();
     let size_h = size_prop.clone();
     let size_move = size_prop.clone();
-    let drag_down = draggable_prop.clone();
-    let drag_move = draggable_prop.clone();
-    let drag_cursor = draggable_prop.clone();
-    let frozen_down = frozen_prop.clone();
-    let frozen_move = frozen_prop.clone();
-    let end_drag_up = end_drag.clone();
-    let end_drag_mup = end_drag.clone();
-    let end_drag_move = end_drag.clone();
-    let end_drag_leave = end_drag.clone();
-    let emit_move = emit_status.clone();
 
-    canvas(move || {
+    let can_drag = !frozen_prop.get() && draggable_prop.get();
+    let can_hover = !frozen_prop.get() && (draggable_prop.get() || follow_prop.get());
+
+    let mut el = canvas(move || {
         let _ = tick.get();
         let side = size_prop.get();
         let sid = shape_index(preset_prop.get().as_ref());
@@ -345,92 +334,115 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         sink.finish()
     })
     .w(move || px(size_w.get() as f32))
-    .h(move || px(size_h.get() as f32))
-    .cursor(if drag_cursor.get() {
-        Cursor::Grab
-    } else {
-        Cursor::Auto
-    })
-    .on_press_down(move |e: &PressEvent| {
-        if !drag_down.get() || frozen_down.get() {
-            return;
-        }
-        let mut r = rt_down.borrow_mut();
-        let frame = r.engine.frame();
-        let [rx, ry, rz] = quat_to_euler(frame_orientation(frame.rotation, frame.orientation));
-        r.drag = Some(DragState {
-            start_x: e.page_position.x.0 as f64,
-            start_y: e.page_position.y.0 as f64,
-            grabbed: false,
-            head: [rx * RAD_TO_DEG, ry * RAD_TO_DEG, rz * RAD_TO_DEG],
-            position: frame.position,
-            zoom: frame.zoom,
-        });
-    })
-    .on_press_up(move |_: &PressEvent| {
-        end_drag_up();
-    })
-    .on_mouse_up(move |_: &MouseEvent| {
-        end_drag_mup();
-    })
-    .on_mouse_move(move |e: &MouseEvent| {
-        if frozen_move.get() {
-            return;
-        }
-        if drag_move.get() {
-            let has_drag = rt_move.borrow().drag.is_some();
-            if has_drag {
-                if e.pressed_button.is_none() {
-                    end_drag_move();
+    .h(move || px(size_h.get() as f32));
+
+    if can_drag {
+        let rt_down = Rc::clone(&rt);
+        let drag_down = draggable_prop.clone();
+        let frozen_down = frozen_prop.clone();
+        let end_drag_up = end_drag.clone();
+        let end_drag_mup = end_drag.clone();
+        el = el
+            .cursor(Cursor::Grab)
+            .on_press_down(move |e: &PressEvent| {
+                if !drag_down.get() || frozen_down.get() {
                     return;
                 }
-                let (newly_grabbed, updated) = {
-                    let mut r = rt_move.borrow_mut();
-                    let Some(mut d) = r.drag else { return };
-                    let dx = (e.page_position.x.0 as f64) - d.start_x;
-                    let dy = (e.page_position.y.0 as f64) - d.start_y;
-                    let mut newly = false;
-                    if !d.grabbed {
-                        if dx.hypot(dy) < GRAB_THRESHOLD {
+                let mut r = rt_down.borrow_mut();
+                let frame = r.engine.frame();
+                let [rx, ry, rz] =
+                    quat_to_euler(frame_orientation(frame.rotation, frame.orientation));
+                r.drag = Some(DragState {
+                    start_x: e.page_position.x.0 as f64,
+                    start_y: e.page_position.y.0 as f64,
+                    grabbed: false,
+                    head: [rx * RAD_TO_DEG, ry * RAD_TO_DEG, rz * RAD_TO_DEG],
+                    position: frame.position,
+                    zoom: frame.zoom,
+                });
+            })
+            .on_press_up(move |_: &PressEvent| {
+                end_drag_up();
+            })
+            .on_mouse_up(move |_: &MouseEvent| {
+                end_drag_mup();
+            });
+    }
+
+    if can_hover {
+        let rt_move = Rc::clone(&rt);
+        let rt_leave = Rc::clone(&rt);
+        let drag_move = draggable_prop.clone();
+        let frozen_move = frozen_prop.clone();
+        let end_drag_move = end_drag.clone();
+        let end_drag_leave = end_drag.clone();
+        let emit_move = emit_status.clone();
+        el = el
+            .on_mouse_move(move |e: &MouseEvent| {
+                if frozen_move.get() {
+                    return;
+                }
+                if drag_move.get() {
+                    let has_drag = rt_move.borrow().drag.is_some();
+                    if has_drag {
+                        if e.pressed_button.is_none() {
+                            end_drag_move();
                             return;
                         }
-                        d.grabbed = true;
-                        r.engine.set_gaze(None);
-                        newly = true;
+                        let (newly_grabbed, updated) = {
+                            let mut r = rt_move.borrow_mut();
+                            let Some(mut d) = r.drag else { return };
+                            let dx = (e.page_position.x.0 as f64) - d.start_x;
+                            let dy = (e.page_position.y.0 as f64) - d.start_y;
+                            let mut newly = false;
+                            if !d.grabbed {
+                                if dx.hypot(dy) < GRAB_THRESHOLD {
+                                    return;
+                                }
+                                d.grabbed = true;
+                                r.engine.set_gaze(None);
+                                newly = true;
+                            }
+                            r.drag = Some(d);
+                            r.engine.set_pose(Some(FreePose {
+                                rotation: Some([
+                                    d.head[0] - dy * 0.45,
+                                    d.head[1] + dx * 0.45,
+                                    d.head[2],
+                                ]),
+                                orientation: None,
+                                position: Some(d.position),
+                                zoom: Some(d.zoom),
+                            }));
+                            (newly, true)
+                        };
+                        if newly_grabbed {
+                            emit_move();
+                        }
+                        if updated {
+                            bump();
+                        }
+                        return;
                     }
-                    r.drag = Some(d);
-                    r.engine.set_pose(Some(FreePose {
-                        rotation: Some([d.head[0] - dy * 0.45, d.head[1] + dx * 0.45, d.head[2]]),
-                        orientation: None,
-                        position: Some(d.position),
-                        zoom: Some(d.zoom),
-                    }));
-                    (newly, true)
-                };
-                if newly_grabbed {
-                    emit_move();
                 }
-                if updated {
-                    bump();
+                if follow_prop.get() && !reduce_motion() {
+                    let s = size_move.get();
+                    if s > 0.0 {
+                        let nx = (((e.position.x.0 as f64) / s) * 2.0 - 1.0).clamp(-1.0, 1.0);
+                        let ny = (1.0 - ((e.position.y.0 as f64) / s) * 2.0).clamp(-1.0, 1.0);
+                        rt_move.borrow_mut().engine.set_gaze(Some([nx, ny]));
+                    }
                 }
-                return;
-            }
-        }
-        if follow_prop.get() && !reduce_motion() {
-            let s = size_move.get();
-            if s > 0.0 {
-                let nx = (((e.position.x.0 as f64) / s) * 2.0 - 1.0).clamp(-1.0, 1.0);
-                let ny = (1.0 - ((e.position.y.0 as f64) / s) * 2.0).clamp(-1.0, 1.0);
-                rt_move.borrow_mut().engine.set_gaze(Some([nx, ny]));
-            }
-        }
-    })
-    .on_mouse_leave(move |_: &MouseEvent| {
-        end_drag_leave();
-        if follow_prop.get() {
-            rt_leave.borrow_mut().engine.set_gaze(None);
-        }
-    })
+            })
+            .on_mouse_leave(move |_: &MouseEvent| {
+                end_drag_leave();
+                if follow_prop.get() {
+                    rt_leave.borrow_mut().engine.set_gaze(None);
+                }
+            });
+    }
+
+    el
 }
 
 // --- Existing template exports kept for compatibility ---
