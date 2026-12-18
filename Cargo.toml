@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = "0.9"
-nsh-base = "0.9"
+nsh-core = ">=0.9, <1.0"
+nsh-base = ">=0.9, <1.0"
