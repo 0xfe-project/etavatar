@@ -33,32 +33,30 @@ jobs:
             fi
           fi
 
+      - name: Read .nsh_version
+        id: nsh-version
+        run: |
+          version="$(tr -d '[:space:]' < .nsh_version)"
+          if [ -z "$version" ]; then
+            echo "::error::.nsh_version is empty"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Install Rust toolchain (wasm32-unknown-unknown)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Cache Cargo & wasm32 build artifacts
-        uses: actions/cache@v4
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup nsh
+        uses: native-shell/setup-nsh@v1
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            example/target/web
-          key: ${{ runner.os }}-nsh-web-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'nsh.json', 'example/nsh.json', 'example/nsh.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-nsh-web-
-
-      - name: Install nsh CLI (v0.8.0)
-        env:
-          NSH_VERSION: v0.8.0
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Add nsh web runtime component
-        run: nsh component add web
+          version: ${{ steps.nsh-version.outputs.version }}
+          components: web
+          cache: 'true'
 
       - name: Verify llvm-ar and toolchain
         run: |

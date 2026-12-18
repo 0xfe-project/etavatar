@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read .nsh_version
+        id: nsh-version
+        run: |
+          version="$(tr -d '[:space:]' < .nsh_version)"
+          if [ -z "$version" ]; then
+            echo "::error::.nsh_version is empty"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup nsh
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+          cache: 'true'
+
+      - name: Verify toolchain
+        run: |
+          nsh --version
+          rustc --version
+          cargo --version
+
+      - name: Run Rust tests
+        run: cargo test
+
+      - name: Check wasm32 library target
+        run: cargo check --lib --target wasm32-unknown-unknown
+
+      - name: Run example nsh check and tests
+        working-directory: example
+        run: |
+          nsh check
+          nsh test
