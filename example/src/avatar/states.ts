@@ -42,41 +42,26 @@ export interface LifecycleOption {
   hint: string;
 }
 
-/** The states the studio switches between: those that look different in each mode */
-export const STUDIO_LIFECYCLE_STATES: Record<'3d' | '2d', LifecycleOption[]> = {
-  '3d': [
-    { id: 'idle', label: '待机', hint: 'idle' },
-    { id: 'listening', label: '倾听', hint: 'listening' },
-    { id: 'thinking', label: '思考', hint: 'thinking' },
-    { id: 'searching', label: '搜索', hint: 'searching' },
-    { id: 'streaming', label: '输出', hint: 'streaming' },
-    { id: 'working', label: '执行', hint: 'working' },
-    { id: 'waiting', label: '等待', hint: 'waiting' },
-    { id: 'blocked', label: '阻塞', hint: 'blocked' },
-    { id: 'finished', label: '完成', hint: 'finished' },
-    { id: 'failed', label: '失败', hint: 'failed' },
-    { id: 'sleeping', label: '休眠', hint: 'sleeping' },
-  ],
-  '2d': [
-    { id: 'idle', label: '待机', hint: 'idle' },
-    { id: 'listening', label: '倾听', hint: 'listening' },
-    { id: 'thinking', label: '思考', hint: 'thinking' },
-    { id: 'searching', label: '搜索', hint: 'searching' },
-    { id: 'working', label: '执行', hint: 'working' },
-    { id: 'streaming', label: '输出', hint: 'streaming' },
-    { id: 'progress', label: '进度', hint: 'progress' },
-    { id: 'waiting', label: '等待', hint: 'waiting' },
-    { id: 'queued', label: '排队', hint: 'queued' },
-    { id: 'blocked', label: '阻塞', hint: 'blocked' },
-    { id: 'sending', label: '发送', hint: 'sending' },
-    { id: 'receiving', label: '接收', hint: 'receiving' },
-    { id: 'finished', label: '完成', hint: 'finished' },
-    { id: 'failed', label: '失败', hint: 'failed' },
-    { id: 'stopping', label: '停止', hint: 'stopping' },
-    { id: 'sleeping', label: '休眠', hint: 'sleeping' },
-    { id: 'waking', label: '唤醒', hint: 'waking' },
-  ],
-};
+/** The states the studio switches between: those that look different */
+export const STUDIO_LIFECYCLE_STATES: LifecycleOption[] = [
+  { id: 'idle', label: '待机', hint: 'idle' },
+  { id: 'listening', label: '倾听', hint: 'listening' },
+  { id: 'thinking', label: '思考', hint: 'thinking' },
+  { id: 'searching', label: '搜索', hint: 'searching' },
+  { id: 'working', label: '执行', hint: 'working' },
+  { id: 'streaming', label: '输出', hint: 'streaming' },
+  { id: 'progress', label: '进度', hint: 'progress' },
+  { id: 'waiting', label: '等待', hint: 'waiting' },
+  { id: 'queued', label: '排队', hint: 'queued' },
+  { id: 'blocked', label: '阻塞', hint: 'blocked' },
+  { id: 'sending', label: '发送', hint: 'sending' },
+  { id: 'receiving', label: '接收', hint: 'receiving' },
+  { id: 'finished', label: '完成', hint: 'finished' },
+  { id: 'failed', label: '失败', hint: 'failed' },
+  { id: 'stopping', label: '停止', hint: 'stopping' },
+  { id: 'sleeping', label: '休眠', hint: 'sleeping' },
+  { id: 'waking', label: '唤醒', hint: 'waking' },
+];
 
 export const LIFECYCLE_LABELS: Record<string, string> = {
   idle: '待机',

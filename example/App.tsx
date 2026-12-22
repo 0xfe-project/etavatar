@@ -285,7 +285,7 @@ function App() {
                   gap: 7,
                 }}
               >
-                <Each of={STUDIO_LIFECYCLE_STATES[mode()]} key={(item) => item.id}>
+                <Each of={STUDIO_LIFECYCLE_STATES} key={(item) => item.id}>
                   {(item) => {
                     const selected = computed(() => liveStatus().state === item().id);
                     return (
@@ -318,7 +318,7 @@ function App() {
             </View>
 
             {/* How much of the job is done */}
-            <If when={mode() === '2d' && lifecycleState() === 'progress'}>
+            <If when={lifecycleState() === 'progress'}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                 <Text style={{ fontSize: 11, color: pal().muted }}>完成度</Text>
                 <Each of={PROGRESS_STEPS}>
