@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 
 use crate::data::{ColorDef, PRESETS, preset_index};
 use crate::engine::{EngineFrame, OutlineFrame, OutlineMotion};
-use crate::math::{RAD_TO_DEG, Vec2, frame_orientation, quat_to_euler};
+use crate::math::{Vec2, frame_orientation, quat_from_euler, quat_to_euler};
 use crate::render::{
     EyeLook, RenderSink, emit_eye, emit_smooth_closed, emit_spinner_core, emit_spinner_marks,
     scene_transform,
@@ -231,14 +231,7 @@ pub fn render_flat_frame<S: RenderSink>(
                 (shift + motion.look[0] * BODY_RADIUS) as f32,
                 (motion.look[1] * BODY_RADIUS) as f32,
             );
-            let eye_head = frame_orientation(
-                [
-                    pitch * EYE_TURN * RAD_TO_DEG,
-                    yaw * EYE_TURN * RAD_TO_DEG,
-                    roll * RAD_TO_DEG,
-                ],
-                None,
-            );
+            let eye_head = quat_from_euler(pitch * EYE_TURN, yaw * EYE_TURN, roll);
             let pose = PoseTransform::new(eye_head, [0.0, 0.0, 0.0], face.face.perspective);
             let sampler = FrontSampler::new(&face.primary);
             let look = EyeLook {
@@ -258,4 +251,91 @@ pub fn render_flat_frame<S: RenderSink>(
 
     sink.restore();
     sink.restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::COLORS;
+    use crate::engine::{AvatarEngine, FreePose};
+    use crate::shapes::{SHAPES, shape_index};
+
+    /// Keeps the middle of every filled path.
+    #[derive(Default)]
+    struct Middles {
+        path: Vec<[f32; 2]>,
+        filled: Vec<[f32; 2]>,
+    }
+
+    impl RenderSink for Middles {
+        fn save(&mut self) {}
+        fn restore(&mut self) {}
+        fn translate(&mut self, _: f32, _: f32) {}
+        fn scale(&mut self, _: f32, _: f32) {}
+        fn transform(&mut self, _: [f32; 6]) {}
+        fn global_alpha(&mut self, _: f32) {}
+        fn fill_rgb(&mut self, _: [u8; 3]) {}
+        fn stroke_rgb(&mut self, _: [u8; 3]) {}
+        fn line_width(&mut self, _: f32) {}
+        fn line_round(&mut self) {}
+        fn begin_path(&mut self) {
+            self.path.clear();
+        }
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.path.push([x, y]);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.path.push([x, y]);
+        }
+        fn cubic_to(&mut self, _: f32, _: f32, _: f32, _: f32, x: f32, y: f32) {
+            self.path.push([x, y]);
+        }
+        fn ellipse(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
+        fn arc(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32) {}
+        fn close_path(&mut self) {}
+        fn fill(&mut self) {
+            let n = self.path.len() as f32;
+            let [x, y] = self.path.iter().fold([0.0, 0.0], |[a, b], [x, y]| [a + x, b + y]);
+            self.filled.push([x / n, y / n]);
+        }
+        fn stroke(&mut self) {}
+        fn clip(&mut self) {}
+    }
+
+    #[test]
+    fn the_eyes_follow_the_pointer_up_and_down() {
+        let eyes_at = |up: f64| {
+            let mut engine = AvatarEngine::new(1, false);
+            engine.set_gaze(Some([0.0, up]));
+            for _ in 0..60 {
+                engine.advance(1.0 / 60.0);
+            }
+            let mut sink = Middles::default();
+            let bear = &SHAPES[shape_index("bear")];
+            let frame = engine.frame();
+            render_flat_frame(&mut sink, 360.0, 360.0, bear, &frame, &COLORS[0]);
+            sink.filled[1][1]
+        };
+        let (above, below) = (eyes_at(1.0), eyes_at(-1.0));
+        assert!(above < below, "eyes at {above} for a pointer above, {below} for one below");
+    }
+
+    #[test]
+    fn the_eyes_tilt_with_the_body() {
+        let mut engine = AvatarEngine::new(1, false);
+        engine.set_pose(Some(FreePose {
+            rotation: Some([0.0, 0.0, -30.0]),
+            orientation: None,
+            position: Some([0.0, 0.0]),
+            zoom: None,
+        }));
+        let mut sink = Middles::default();
+        let bear = &SHAPES[shape_index("bear")];
+        render_flat_frame(&mut sink, 360.0, 360.0, bear, &engine.frame(), &COLORS[0]);
+        let [_body, left, right] = sink.filled[..] else {
+            panic!("a body and two eyes, got {}", sink.filled.len());
+        };
+        let tilt = (right[1] - left[1]).atan2(right[0] - left[0]).to_degrees();
+        assert!((tilt - 30.0).abs() < 1.0, "the eyes tilt {tilt}° on a body turned 30°");
+    }
 }

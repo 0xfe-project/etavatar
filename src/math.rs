@@ -157,6 +157,16 @@ pub fn clip_orientation(rotation: Vec3) -> Quat {
     )
 }
 
+/// The rotation in degrees that [`clip_orientation`] turns into `orientation`.
+pub fn clip_rotation(orientation: Quat) -> Vec3 {
+    let [w, x, y, z] = orientation;
+    let m20 = 2.0 * (x * z - y * w);
+    let pitch = (2.0 * (y * z + x * w)).atan2(1.0 - 2.0 * (x * x + y * y));
+    let yaw = clamp(-m20, -1.0, 1.0).asin();
+    let roll = (2.0 * (x * y + z * w)).atan2(1.0 - 2.0 * (y * y + z * z));
+    [-pitch * RAD_TO_DEG, yaw * RAD_TO_DEG, -roll * RAD_TO_DEG]
+}
+
 #[inline(always)]
 pub fn frame_orientation(rotation: Vec3, given: Option<Quat>) -> Quat {
     match given {
