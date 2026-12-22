@@ -330,6 +330,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let frozen_prop = props.frozen.clone();
 
     let rt_draw = Rc::clone(&rt);
+    let still_prop = props.frozen.clone();
     let size_w = size_prop.clone();
     let size_h = size_prop.clone();
     let size_move = size_prop.clone();
@@ -343,7 +344,11 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         let is_3d = is_3d_mode(mode_prop.get().as_ref());
         let cid = color_index(color_prop.get().as_ref());
         let r = rt_draw.borrow();
-        let frame = r.engine.frame();
+        let mut frame = r.engine.frame();
+        if still_prop.get() || reduce_motion() {
+            // a blink the picture would be stuck in
+            frame.lids = 0.0;
+        }
         let mut sink = PainterSink::new();
         if is_3d {
             let pid = preset_index(preset_prop.get().as_ref());
