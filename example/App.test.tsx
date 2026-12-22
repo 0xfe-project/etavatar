@@ -1,4 +1,8 @@
+import { Avatars } from 'etavatar';
 import { expect, open, test } from 'nsh/test';
+import { COLORS, PRESETS } from './src/avatar/presets.js';
+import { SHAPES } from './src/avatar/shapes.js';
+import { LIFECYCLE_LABELS } from './src/avatar/states.js';
 
 test('customizes the avatar in 3D and 2D modes', async () => {
   const app = await open('./App.tsx');
@@ -18,9 +22,36 @@ test('customizes the avatar in 3D and 2D modes', async () => {
   await app.press('幽灵');
   expect(app.texts()).toContain('etavatar:v3:ghost:sky');
 
+  // The flat mode's own characters come back after a look at 3D
+  await app.press('大狗');
+  expect(app.texts()).toContain('etavatar:v3:dog:sky');
+  await app.press('3D 立体');
+  expect(app.texts()).toContain('etavatar:v2:freddy:sky');
+  await app.press('2D 平面');
+  expect(app.texts()).toContain('etavatar:v3:dog:sky');
+  await app.press('幽灵');
+
   // Switch back to 3D mode (ghost now has a dedicated 3D preset)
   await app.press('3D 立体');
   expect(app.texts()).toContain('etavatar:v2:ghost:sky');
   await app.press('菱形');
   expect(app.texts()).toContain('etavatar:v2:diamond:sky');
+});
+
+test('shows how much of the job is done', async () => {
+  const app = await open('./App.tsx');
+  await app.press('2D 平面');
+  expect(app.texts()).not.toContain('75%');
+  await app.press('进度');
+  await app.press('75%');
+  expect(app.texts()).toContain('进度');
+  await app.press('待机');
+  expect(app.texts()).not.toContain('75%');
+});
+
+test('offers every silhouette, colour and state the native module has', async () => {
+  expect(SHAPES.map((s) => s.id)).toEqual(Avatars.shapes());
+  expect([...PRESETS].map((p) => p.id).sort()).toEqual(Avatars.presets().sort());
+  expect(COLORS.map(({ id, hex }) => ({ id, hex }))).toEqual(Avatars.colors());
+  expect(Avatars.states().filter((id) => !(id in LIFECYCLE_LABELS))).toEqual([]);
 });

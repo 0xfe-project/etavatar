@@ -23,12 +23,13 @@ import {
   type AvatarPresetId,
   type ColorId,
 } from './src/avatar/presets.js';
-import { SHAPES } from './src/avatar/shapes.js';
+import { DEFAULT_SHAPE, SHAPES, type ShapeId } from './src/avatar/shapes.js';
 import {
   FACE_LABELS,
   FACE_OPTIONS,
   GESTURE_OPTIONS,
   LIFECYCLE_LABELS,
+  PROGRESS_STEPS,
   STUDIO_LIFECYCLE_STATES,
   type FaceName,
   type GestureName,
@@ -80,6 +81,9 @@ function App() {
   const color = signal<ColorId>(DEFAULT_COLOR);
   const lifecycleState = signal<LifecycleStateId>('idle');
   const stateSeq = signal(0);
+  const progress = signal(0);
+  /** The silhouette to come back to from 3D, where several share a character */
+  const flatShape = signal<ShapeId>(DEFAULT_SHAPE);
   const faceOverride = signal<FaceName | null>(null);
   const gesture = signal<{ id: GestureName; seq: number } | null>(null);
   const liveStatus = signal<AvatarLiveStatus>({
@@ -126,7 +130,13 @@ function App() {
 
   const switchMode = (nextMode: AvatarMode) => {
     if (nextMode === mode()) return;
-    preset.set(mapPresetForMode(preset(), nextMode));
+    if (nextMode === '3d') {
+      flatShape.set(preset() as ShapeId);
+      preset.set(mapPresetForMode(preset(), '3d'));
+    } else {
+      const kept = mapPresetForMode(flatShape(), '3d') === preset();
+      preset.set(kept ? flatShape() : mapPresetForMode(preset(), '2d'));
+    }
     mode.set(nextMode);
   };
 
@@ -234,6 +244,7 @@ function App() {
               color={color}
               state={lifecycleState}
               stateSeq={stateSeq}
+              progress={progress}
               face={faceOverride}
               gesture={gesture}
               size={heroSize}
@@ -269,7 +280,7 @@ function App() {
               </Text>
             </View>
 
-            {/* Lifecycle states (11 distinct visual states) */}
+            {/* Lifecycle states */}
             <View style={{ width: '100%', maxWidth: 460, gap: 8, alignItems: 'center' }}>
               <Text style={{ fontSize: 11, fontWeight: '600', color: pal().muted }}>
                 状态 Lifecycle
@@ -282,7 +293,7 @@ function App() {
                   gap: 7,
                 }}
               >
-                <Each of={STUDIO_LIFECYCLE_STATES}>
+                <Each of={STUDIO_LIFECYCLE_STATES[mode()]} key={(item) => item.id}>
                   {(item) => {
                     const selected = computed(() => liveStatus().state === item().id);
                     return (
@@ -313,6 +324,42 @@ function App() {
                 </Each>
               </View>
             </View>
+
+            {/* How much of the job is done */}
+            <If when={mode() === '2d' && lifecycleState() === 'progress'}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <Text style={{ fontSize: 11, color: pal().muted }}>完成度</Text>
+                <Each of={PROGRESS_STEPS}>
+                  {(step) => {
+                    const selected = computed(() => progress() === step());
+                    return (
+                      <View
+                        onPress={() => progress.set(step())}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: selected() ? pal().activeBg : pal().line,
+                          backgroundColor: selected() ? pal().activeBg : pal().surface,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selected() ? '600' : '500',
+                            color: selected() ? pal().activeInk : pal().ink,
+                          }}
+                        >
+                          {`${step() * 100}%`}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
 
             {/* Decoupled Face preview (updates live mid-animation) */}
             <View style={{ width: '100%', maxWidth: 460, gap: 8, alignItems: 'center' }}>
