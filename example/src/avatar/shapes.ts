@@ -51,7 +51,7 @@ export const SHAPES: AvatarShape[] = [
   { id: 'chicken', label: '叮咚鸡' },
   { id: 'dog', label: '大狗' },
   { id: 'lemon', label: '柠檬' },
-  { id: 'frog', label: '青蛙' },
+  { id: 'frog', label: '奶呱' },
 ];
 
 export const SHAPE_BY_ID = new Map<string, AvatarShape>(SHAPES.map((s) => [s.id, s]));
