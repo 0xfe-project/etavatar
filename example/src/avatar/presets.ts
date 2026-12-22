@@ -86,7 +86,7 @@ export const DEFAULT_COLOR: ColorId = 'coral';
 /** The colours a random draw takes: all but obsidian, the ink tone. */
 export const RANDOM_COLORS: AvatarColor[] = COLORS.filter((c) => c.id !== 'obsidian');
 
-/** Exact 1-to-1 mapping between 3D presets and 2D flat silhouettes. */
+/** The flat silhouette of each 3D preset. */
 export const V2_PRESET_TO_SHAPE: Record<PresetId, ShapeId> = {
   sunee: 'claude',
   strobi: 'circle',
@@ -106,6 +106,7 @@ export const V2_PRESET_TO_SHAPE: Record<PresetId, ShapeId> = {
   onee: 'onigiri',
 };
 
+/** The 3D preset closest to each flat silhouette. */
 export const SHAPE_TO_V2_PRESET: Record<ShapeId, PresetId> = {
   claude: 'sunee',
   circle: 'strobi',
@@ -123,6 +124,10 @@ export const SHAPE_TO_V2_PRESET: Record<ShapeId, PresetId> = {
   diamond: 'diamond',
   leaf: 'leaf',
   onigiri: 'onee',
+  chicken: 'kirby',
+  dog: 'freddy',
+  lemon: 'citrus',
+  frog: 'freddy',
 };
 
 export function mapPresetForMode(current: AvatarPresetId, targetMode: AvatarMode): AvatarPresetId {
@@ -141,6 +146,9 @@ export function encodeAvatarSeed(
 ): string {
   return mode === '3d' ? `etavatar:v2:${preset}:${color}` : `etavatar:v3:${preset}:${color}`;
 }
+
+/** A seed that names no shape draws one of the first ones, so that it keeps its look when shapes are added. */
+const DRAWN_SHAPES = SHAPES.slice(0, 16);
 
 /**
  * FNV-1a, finished with murmur3's `fmix32` so every character reaches the low bits a shape is
@@ -188,7 +196,7 @@ export function decodeAvatarSeed(seed?: string | null): {
     }
   }
   const h = hashSeed(seed);
-  const shape = SHAPES[h % SHAPES.length]!.id;
-  const color = RANDOM_COLORS[Math.floor(h / SHAPES.length) % RANDOM_COLORS.length]!.id;
+  const shape = DRAWN_SHAPES[h % DRAWN_SHAPES.length]!.id;
+  const color = RANDOM_COLORS[Math.floor(h / DRAWN_SHAPES.length) % RANDOM_COLORS.length]!.id;
   return { mode: '2d', preset: shape, shape, color };
 }

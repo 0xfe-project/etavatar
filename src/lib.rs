@@ -98,7 +98,7 @@ impl AvatarRuntime {
 pub struct NativeAvatarProps {
     /// Render mode: `"3d"` (3D projected presets) or `"2d"` / `"flat"` (2D flat silhouettes).
     pub mode: Prop<SharedString>,
-    /// Preset id (3D: `sunee`..`onee`; 2D: `claude`..`onigiri`).
+    /// Preset id (3D: `sunee`..`onee`; 2D: `claude`..`frog`).
     pub preset: Prop<SharedString>,
     /// Dopamine color id (`coral`, `tangerine`, `lemon`, `mint`, `sky`, `grape`, `berry`, `obsidian`, ...).
     pub color: Prop<SharedString>,

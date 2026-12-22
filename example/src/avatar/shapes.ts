@@ -20,7 +20,11 @@ export type ShapeId =
   | 'flower'
   | 'diamond'
   | 'leaf'
-  | 'onigiri';
+  | 'onigiri'
+  | 'chicken'
+  | 'dog'
+  | 'lemon'
+  | 'frog';
 
 export interface AvatarShape {
   id: ShapeId;
@@ -44,6 +48,10 @@ export const SHAPES: AvatarShape[] = [
   { id: 'diamond', label: '菱形' },
   { id: 'leaf', label: '叶子' },
   { id: 'onigiri', label: '饭团' },
+  { id: 'chicken', label: '叮咚鸡' },
+  { id: 'dog', label: '大狗' },
+  { id: 'lemon', label: '柠檬' },
+  { id: 'frog', label: '青蛙' },
 ];
 
 export const SHAPE_BY_ID = new Map<string, AvatarShape>(SHAPES.map((s) => [s.id, s]));
