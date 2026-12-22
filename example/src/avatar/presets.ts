@@ -1,4 +1,4 @@
-import { DEFAULT_SHAPE, SHAPE_BY_ID, SHAPES, type ShapeId } from './shapes.js';
+import { DEFAULT_SHAPE, SHAPE_BY_ID, type ShapeId } from './shapes.js';
 
 export type AvatarMode = '3d' | '2d';
 export const DEFAULT_MODE: AvatarMode = '3d';
@@ -137,66 +137,4 @@ export function mapPresetForMode(current: AvatarPresetId, targetMode: AvatarMode
   }
   if (SHAPE_BY_ID.has(current)) return current as ShapeId;
   return V2_PRESET_TO_SHAPE[current as PresetId] ?? DEFAULT_SHAPE;
-}
-
-export function encodeAvatarSeed(
-  preset: AvatarPresetId,
-  color: ColorId,
-  mode: AvatarMode = '2d'
-): string {
-  return mode === '3d' ? `etavatar:v2:${preset}:${color}` : `etavatar:v3:${preset}:${color}`;
-}
-
-/** A seed that names no shape draws one of the first ones, so that it keeps its look when shapes are added. */
-const DRAWN_SHAPES = SHAPES.slice(0, 16);
-
-/**
- * FNV-1a, finished with murmur3's `fmix32` so every character reaches the low bits a shape is
- * picked from: without it, the shape of a seed depends only on the low four bits of each character.
- */
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  h ^= h >>> 16;
-  return h >>> 0;
-}
-
-/**
- * The mode, preset/shape and colour a seed names.
- * - `etavatar:v2:<preset>:<color>` -> 3D mode
- * - `etavatar:v3:<shape>:<color>` / `etavatar:v1:<shape>:<color>` -> 2D mode
- * - Any other string is hashed deterministically.
- */
-export function decodeAvatarSeed(seed?: string | null): {
-  mode: AvatarMode;
-  preset: AvatarPresetId;
-  shape: ShapeId;
-  color: ColorId;
-} {
-  if (!seed) {
-    return { mode: DEFAULT_MODE, preset: DEFAULT_PRESET, shape: DEFAULT_SHAPE, color: DEFAULT_COLOR };
-  }
-  const parts = seed.split(':');
-  if (parts[0] === 'etavatar' && parts.length >= 4) {
-    const color = COLOR_BY_ID.has(parts[3]!) ? (parts[3] as ColorId) : DEFAULT_COLOR;
-    if (parts[1] === 'v2') {
-      const preset = PRESET_BY_ID.has(parts[2]!) ? (parts[2] as PresetId) : DEFAULT_PRESET;
-      return { mode: '3d', preset, shape: V2_PRESET_TO_SHAPE[preset], color };
-    }
-    if (parts[1] === 'v3' || parts[1] === 'v1') {
-      const shape = SHAPE_BY_ID.has(parts[2]!) ? (parts[2] as ShapeId) : DEFAULT_SHAPE;
-      return { mode: '2d', preset: shape, shape, color };
-    }
-  }
-  const h = hashSeed(seed);
-  const shape = DRAWN_SHAPES[h % DRAWN_SHAPES.length]!.id;
-  const color = RANDOM_COLORS[Math.floor(h / DRAWN_SHAPES.length) % RANDOM_COLORS.length]!.id;
-  return { mode: '2d', preset: shape, shape, color };
 }

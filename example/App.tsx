@@ -10,12 +10,12 @@ import {
   windowSize,
 } from 'nsh';
 import { Window } from 'nsh/desktop';
+import { Avatars } from 'etavatar';
 import {
   COLORS,
   DEFAULT_COLOR,
   DEFAULT_MODE,
   DEFAULT_PRESET,
-  encodeAvatarSeed,
   mapPresetForMode,
   PRESETS,
   RANDOM_COLORS,
@@ -101,7 +101,7 @@ function App() {
   });
 
   const activeShapes = computed<readonly { id: AvatarPresetId; label: string }[]>(() => (mode() === '3d' ? PRESETS : SHAPES));
-  const seedText = computed(() => encodeAvatarSeed(preset(), color(), mode()));
+  const seedText = computed(() => Avatars.encode(mode(), preset(), color()));
   const liveStateLabel = computed(() => {
     const st = liveStatus();
     if (st.dragging) return '转头中';

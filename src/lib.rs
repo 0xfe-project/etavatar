@@ -5,6 +5,7 @@
 //! drawing into compiled Rust with zero per-frame JS execution and zero SVG string
 //! serialization/parsing.
 
+pub mod catalog;
 pub mod data;
 pub mod engine;
 pub mod faces;
@@ -23,6 +24,7 @@ use std::rc::Rc;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use crate::catalog::Avatars;
 use crate::data::{COLORS, PRESETS, color_index, preset_index};
 use crate::engine::{AvatarEngine, FreePose, seed_of_name};
 use crate::flat::render_flat_frame;
@@ -41,6 +43,7 @@ fn native(registry: &mut Registry) {
     registry
         .register::<Badge>()
         .register::<NativeAvatar>()
+        .module::<Avatars>()
         .module::<Format>()
         .class::<Counter>();
 }
