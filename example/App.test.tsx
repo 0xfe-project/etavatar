@@ -22,11 +22,11 @@ test('customizes the avatar in 3D and 2D modes', async () => {
   await app.press('幽灵');
   expect(app.texts()).toContain('etavatar:v3:ghost:sky');
 
-  // The flat mode's own characters come back after a look at 3D
+  // A character stays itself from one mode to the other
   await app.press('大狗');
   expect(app.texts()).toContain('etavatar:v3:dog:sky');
   await app.press('3D 立体');
-  expect(app.texts()).toContain('etavatar:v2:freddy:sky');
+  expect(app.texts()).toContain('etavatar:v2:dog:sky');
   await app.press('2D 平面');
   expect(app.texts()).toContain('etavatar:v3:dog:sky');
   await app.press('幽灵');

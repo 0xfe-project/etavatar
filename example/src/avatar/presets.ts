@@ -19,7 +19,11 @@ export type PresetId =
   | 'flower'
   | 'diamond'
   | 'leaf'
-  | 'onee';
+  | 'onee'
+  | 'chicken'
+  | 'dog'
+  | 'lemon'
+  | 'frog';
 
 export type AvatarPresetId = PresetId | ShapeId;
 
@@ -45,6 +49,10 @@ export const PRESETS: AvatarPreset[] = [
   { id: 'diamond', label: '菱形' },
   { id: 'leaf', label: '叶子' },
   { id: 'onee', label: '饭团' },
+  { id: 'chicken', label: '叮咚鸡' },
+  { id: 'dog', label: '大狗' },
+  { id: 'lemon', label: '柠檬' },
+  { id: 'frog', label: '奶呱' },
 ];
 
 export const PRESET_BY_ID = new Map<string, AvatarPreset>(PRESETS.map((p) => [p.id, p]));
@@ -104,9 +112,13 @@ export const V2_PRESET_TO_SHAPE: Record<PresetId, ShapeId> = {
   diamond: 'diamond',
   leaf: 'leaf',
   onee: 'onigiri',
+  chicken: 'chicken',
+  dog: 'dog',
+  lemon: 'lemon',
+  frog: 'frog',
 };
 
-/** The 3D preset closest to each flat silhouette. */
+/** The 3D preset of each flat silhouette. */
 export const SHAPE_TO_V2_PRESET: Record<ShapeId, PresetId> = {
   claude: 'sunee',
   circle: 'strobi',
@@ -124,10 +136,10 @@ export const SHAPE_TO_V2_PRESET: Record<ShapeId, PresetId> = {
   diamond: 'diamond',
   leaf: 'leaf',
   onigiri: 'onee',
-  chicken: 'kirby',
-  dog: 'freddy',
-  lemon: 'citrus',
-  frog: 'freddy',
+  chicken: 'chicken',
+  dog: 'dog',
+  lemon: 'lemon',
+  frog: 'frog',
 };
 
 export function mapPresetForMode(current: AvatarPresetId, targetMode: AvatarMode): AvatarPresetId {

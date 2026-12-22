@@ -23,7 +23,7 @@ import {
   type AvatarPresetId,
   type ColorId,
 } from './src/avatar/presets.js';
-import { DEFAULT_SHAPE, SHAPES, type ShapeId } from './src/avatar/shapes.js';
+import { SHAPES } from './src/avatar/shapes.js';
 import {
   FACE_LABELS,
   FACE_OPTIONS,
@@ -82,8 +82,6 @@ function App() {
   const lifecycleState = signal<LifecycleStateId>('idle');
   const stateSeq = signal(0);
   const progress = signal(0);
-  /** The silhouette to come back to from 3D, where several share a character */
-  const flatShape = signal<ShapeId>(DEFAULT_SHAPE);
   const faceOverride = signal<FaceName | null>(null);
   const gesture = signal<{ id: GestureName; seq: number } | null>(null);
   const liveStatus = signal<AvatarLiveStatus>({
@@ -130,13 +128,7 @@ function App() {
 
   const switchMode = (nextMode: AvatarMode) => {
     if (nextMode === mode()) return;
-    if (nextMode === '3d') {
-      flatShape.set(preset() as ShapeId);
-      preset.set(mapPresetForMode(preset(), '3d'));
-    } else {
-      const kept = mapPresetForMode(flatShape(), '3d') === preset();
-      preset.set(kept ? flatShape() : mapPresetForMode(preset(), '2d'));
-    }
+    preset.set(mapPresetForMode(preset(), nextMode));
     mode.set(nextMode);
   };
 
