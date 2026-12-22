@@ -339,15 +339,15 @@ pub(crate) struct EyeLook {
     pub lids: f64,
 }
 
-pub(crate) fn emit_eye<S: RenderSink>(
-    sink: &mut S,
+/// The outline of an eye on the canvas and how many points it has; none when it faces away.
+pub(crate) fn project_eye(
     preset: &PresetDef,
     front_sampler: &FrontSampler,
     pose: &PoseTransform,
     frame: &EngineFrame,
     index: usize,
     look: EyeLook,
-) {
+) -> Option<([Vec2; MAX_EYE_POINTS], usize)> {
     let build = &preset.face;
     let face_radius = preset.primary.width.min(preset.primary.height) * 0.5;
     let side = if index == 0 { -1.0 } else { 1.0 };
@@ -357,7 +357,7 @@ pub(crate) fn emit_eye<S: RenderSink>(
     let mut raw = [[0.0; 2]; MAX_EYE_POINTS];
     let n = eye_outline(eye, size, look.lids, &mut raw);
     if n < 3 {
-        return;
+        return None;
     }
 
     let mut innermost = f64::INFINITY;
@@ -381,8 +381,33 @@ pub(crate) fn emit_eye<S: RenderSink>(
         normal_z_sum += rotate_quat(pose.orientation, sample.normal)[2];
     }
 
-    if normal_z_sum > 0.0 {
-        emit_smooth_closed(sink, &projected[..n]);
+    (normal_z_sum > 0.0).then_some((projected, n))
+}
+
+/// Where the point between the eyes is on the canvas and how squarely it faces the viewer (1 fully);
+/// none when it faces away.
+pub(crate) fn project_between_eyes(
+    preset: &PresetDef,
+    front_sampler: &FrontSampler,
+    pose: &PoseTransform,
+) -> Option<(Vec2, f64)> {
+    let face_radius = preset.primary.width.min(preset.primary.height) * 0.5;
+    let sample = front_sampler.sample(0.0, preset.face.eye_shift_y * face_radius);
+    let facing = rotate_quat(pose.orientation, sample.normal)[2];
+    (facing > 0.0).then(|| (pose.project_local(sample.point), facing))
+}
+
+pub(crate) fn emit_eye<S: RenderSink>(
+    sink: &mut S,
+    preset: &PresetDef,
+    front_sampler: &FrontSampler,
+    pose: &PoseTransform,
+    frame: &EngineFrame,
+    index: usize,
+    look: EyeLook,
+) {
+    if let Some((points, n)) = project_eye(preset, front_sampler, pose, frame, index, look) {
+        emit_smooth_closed(sink, &points[..n]);
         sink.fill();
     }
 }

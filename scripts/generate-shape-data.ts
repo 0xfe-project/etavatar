@@ -6,7 +6,7 @@
  * Every silhouette is star-shaped about its centre and stored the same way: its radius at
  * `SHAPE_SAMPLES` evenly spaced angles, from the +x axis towards +y (down, as on a canvas), in units
  * of the body radius. Sharing one form lets any silhouette turn into any other point by point, and
- * lets the outline motions of the thinking, searching and waiting states warp any of them alike.
+ * lets the flat states bend any of them alike.
  *
  * Run with `bun scripts/generate-shape-data.ts` after changing a silhouette below.
  */
@@ -241,13 +241,14 @@ const out: string[] = [
   '//! towards +y (down), in units of the body radius.',
   '',
   `pub const SHAPE_SAMPLES: usize = ${SHAPE_SAMPLES};`,
+  `pub const SHAPE_COUNT: usize = ${SHAPES.length};`,
   '',
   'pub struct ShapeDef {',
   "    pub id: &'static str,",
   '    pub radii: [f32; SHAPE_SAMPLES],',
   '}',
   '',
-  `pub static SHAPES: [ShapeDef; ${SHAPES.length}] = [`,
+  'pub static SHAPES: [ShapeDef; SHAPE_COUNT] = [',
 ];
 
 for (const shape of SHAPES) {

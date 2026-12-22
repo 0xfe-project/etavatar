@@ -325,21 +325,15 @@ pub struct SpinnerFrame {
 /// shape keeps its own outline while it works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineMotion {
-    /// Thinking: lumps chase each other round the outline.
-    Think,
     /// Searching: the body turns to look one way, then the other.
     Search,
-    /// Waiting: the shape's own features swell and relax.
-    Wait,
 }
 
 impl OutlineMotion {
     /// The motion that takes the place of a spinner pattern, if any.
     fn of(pattern: Option<SpinnerPattern>) -> Option<Self> {
         match pattern? {
-            SpinnerPattern::Dots => Some(Self::Think),
             SpinnerPattern::Radar => Some(Self::Search),
-            SpinnerPattern::Orbit => Some(Self::Wait),
             _ => None,
         }
     }
@@ -519,7 +513,7 @@ impl AvatarEngine {
         self.compact = compact;
     }
 
-    /// Whether thinking, searching and waiting move the outline instead of turning into a spinner.
+    /// Whether searching moves the outline instead of turning into a spinner.
     /// Applies from the next state set.
     pub fn set_outline_states(&mut self, on: bool) {
         self.outline_states = on;

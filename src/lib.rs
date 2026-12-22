@@ -9,7 +9,9 @@ pub mod data;
 pub mod engine;
 pub mod faces;
 pub mod flat;
+mod liquid;
 pub mod math;
+pub mod motions;
 pub mod render;
 pub mod shapes;
 pub mod spinners;
@@ -25,8 +27,9 @@ use crate::data::{COLORS, PRESETS, color_index, preset_index};
 use crate::engine::{AvatarEngine, FreePose, seed_of_name};
 use crate::flat::render_flat_frame;
 use crate::math::{clip_rotation, frame_orientation};
-use crate::render::{PainterSink, render_avatar_frame};
-use crate::shapes::{SHAPES, shape_index};
+use crate::motions::{FlatPlayer, Motion};
+use crate::render::{PainterSink, RenderSink, render_avatar_frame};
+use crate::shapes::shape_index;
 
 fn is_3d_mode(mode: &str) -> bool {
     mode.eq_ignore_ascii_case("3d")
@@ -45,6 +48,8 @@ fn native(registry: &mut Registry) {
 // --- NativeAvatar component ---
 
 const GRAB_THRESHOLD: f64 = 4.0;
+/// A flat avatar's drawing, in sizes of its box: it jumps, stretches and throws things out of it.
+const FLAT_OVERDRAW: f64 = 1.5;
 
 #[derive(Clone, Copy)]
 struct DragState {
@@ -58,10 +63,34 @@ struct DragState {
 
 struct AvatarRuntime {
     engine: AvatarEngine,
+    /// Acts out the states that move the whole body in the flat mode.
+    player: FlatPlayer,
+    is_3d: bool,
+    /// Which silhouette the flat mode draws.
+    shape: usize,
     drag: Option<DragState>,
     last_gesture_seq: u32,
     last_status_key: String,
     frame_count: u32,
+}
+
+impl AvatarRuntime {
+    /// Starts `state`, or holds it still at its most telling moment.
+    fn set_state(&mut self, state: &str, still: bool) {
+        let motion = if self.is_3d { Motion::Idle } else { Motion::of(state).unwrap_or(Motion::Idle) };
+        if still {
+            self.player.hold(motion);
+        } else {
+            self.player.play(motion);
+        }
+        self.engine.set_state(if motion == Motion::Idle { state } else { "idle" });
+    }
+
+    fn set_face(&mut self, face: &str) {
+        let face = Some(face).filter(|f| !f.is_empty());
+        self.engine.set_face(face);
+        self.player.set_face(face);
+    }
 }
 
 /// Props for [`NativeAvatar`].
@@ -75,6 +104,8 @@ pub struct NativeAvatarProps {
     pub color: Prop<SharedString>,
     /// Lifecycle state id (`idle`, `thinking`, `searching`, ...).
     pub state: Prop<SharedString>,
+    /// How much of the job is done, 0 to 1, shown in the `progress` state.
+    pub progress: Prop<f64>,
     /// Monotonic counter to replay the current state.
     pub state_seq: Prop<u32>,
     /// Optional face override (`""` for automatic).
@@ -85,7 +116,7 @@ pub struct NativeAvatarProps {
     pub gesture_seq: Prop<u32>,
     /// Canvas width & height in points.
     pub size: Prop<f64>,
-    /// Frozen static thumbnail mode (skips 60fps loop).
+    /// Frozen static thumbnail mode (skips 60fps loop); a flat avatar holds one pose of its state.
     pub frozen: Prop<bool>,
     /// Compact clip list mode.
     pub compact: Prop<bool>,
@@ -116,13 +147,6 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     eng.set_handover(props.handover.get());
     eng.set_compact(initial_compact);
     eng.set_outline_states(!initial_is_3d);
-    eng.set_state(props.state.get().as_ref());
-    let f_init = props.face.get();
-    eng.set_face(if f_init.is_empty() {
-        None
-    } else {
-        Some(f_init.as_ref())
-    });
     if initial_frozen {
         eng.set_pose(Some(FreePose {
             rotation: Some([0.0, 0.0, 0.0]),
@@ -132,13 +156,20 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         }));
     }
 
-    let rt = Rc::new(RefCell::new(AvatarRuntime {
+    let mut runtime = AvatarRuntime {
         engine: eng,
+        player: FlatPlayer::default(),
+        is_3d: initial_is_3d,
+        shape: shape_index(initial_preset.as_ref()),
         drag: None,
         last_gesture_seq: 0,
         last_status_key: String::new(),
         frame_count: 0,
-    }));
+    };
+    runtime.player.set_progress(props.progress.get());
+    runtime.set_state(props.state.get().as_ref(), initial_frozen);
+    runtime.set_face(props.face.get().as_ref());
+    let rt = Rc::new(RefCell::new(runtime));
 
     let tick = signal(0u64);
     let bump = move || {
@@ -149,7 +180,11 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         let rt = Rc::clone(&rt);
         move || {
             let mut r = rt.borrow_mut();
-            let (st, clip, face, morph) = r.engine.status();
+            let (engine_state, clip, face, morph) = r.engine.status();
+            let st = match r.player.state() {
+                Motion::Idle => engine_state,
+                motion => motion.name(),
+            };
             let dragging = r.drag.map(|d| d.grabbed).unwrap_or(false);
             let morph_s = morph.unwrap_or("");
             let key = format!(
@@ -179,14 +214,22 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
             {
                 let mut r = rt.borrow_mut();
                 r.engine.set_outline_states(!is_3d);
-                if !frozen_prop.get() {
-                    r.engine.set_state(st.as_ref());
-                }
+                r.is_3d = is_3d;
+                r.set_state(st.as_ref(), frozen_prop.get() || reduce_motion());
             }
             if !frozen_prop.get() {
                 emit_status();
             }
             bump();
+        });
+    }
+
+    // React to the silhouette
+    {
+        let rt = Rc::clone(&rt);
+        let preset_prop = props.preset.clone();
+        effect(move || {
+            rt.borrow_mut().shape = shape_index(preset_prop.get().as_ref());
         });
     }
 
@@ -197,11 +240,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         let emit_status = emit_status.clone();
         effect(move || {
             let f = face_prop.get();
-            rt.borrow_mut().engine.set_face(if f.is_empty() {
-                None
-            } else {
-                Some(f.as_ref())
-            });
+            rt.borrow_mut().set_face(f.as_ref());
             emit_status();
             bump();
         });
@@ -225,6 +264,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
             }
             r.last_gesture_seq = seq;
             r.engine.poke(g.as_ref());
+            r.player.poke(g.as_ref());
             drop(r);
             bump();
         });
@@ -268,6 +308,8 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                     let should_emit = {
                         let mut r = rt_c.borrow_mut();
                         r.engine.advance(dt);
+                        let shape = r.shape;
+                        r.player.advance(dt, shape);
                         r.frame_count = r.frame_count.wrapping_add(1);
                         r.frame_count % 6 == 0
                     };
@@ -308,6 +350,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                     Some(d) => {
                         if d.grabbed {
                             r.engine.release_pose();
+                            r.player.set_held(false);
                         }
                         d.grabbed
                     }
@@ -331,18 +374,29 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
 
     let rt_draw = Rc::clone(&rt);
     let still_prop = props.frozen.clone();
+    let progress_prop = props.progress.clone();
     let size_w = size_prop.clone();
     let size_h = size_prop.clone();
     let size_move = size_prop.clone();
+    let size_at = size_prop.clone();
+    let size_side = size_prop.clone();
 
     let can_drag = !frozen_prop.get() && draggable_prop.get();
     let can_hover = !frozen_prop.get() && (draggable_prop.get() || follow_prop.get());
 
-    let mut el = canvas(move || {
+    // the drawing reaches past the avatar's box, which the canvas would cut it off at
+    let mode_size = props.mode.clone();
+    let spread = move || if is_3d_mode(mode_size.get().as_ref()) { 1.0 } else { FLAT_OVERDRAW };
+    let (spread_at, spread_side) = (spread.clone(), spread.clone());
+    let drawing_at = move || px((size_at.get() * (1.0 - spread_at()) * 0.5) as f32);
+    let drawing_side = move || px((size_side.get() * spread_side()) as f32);
+
+    let drawing = canvas(move || {
         let _ = tick.get();
         let side = size_prop.get();
         let is_3d = is_3d_mode(mode_prop.get().as_ref());
         let cid = color_index(color_prop.get().as_ref());
+        rt_draw.borrow_mut().player.set_progress(progress_prop.get());
         let r = rt_draw.borrow();
         let mut frame = r.engine.frame();
         if still_prop.get() || reduce_motion() {
@@ -355,12 +409,24 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
             render_avatar_frame(&mut sink, side, side, &PRESETS[pid], &frame, &COLORS[cid]);
         } else {
             let sid = shape_index(preset_prop.get().as_ref());
-            render_flat_frame(&mut sink, side, side, &SHAPES[sid], &frame, &COLORS[cid]);
+            let margin = (side * (spread() - 1.0) * 0.5) as f32;
+            sink.translate(margin, margin);
+            render_flat_frame(&mut sink, side, side, sid, &frame, &COLORS[cid], &r.player);
         }
         sink.finish()
     })
-    .w(move || px(size_w.get() as f32))
-    .h(move || px(size_h.get() as f32));
+    .absolute()
+    .left(drawing_at.clone())
+    .top(drawing_at)
+    .w(drawing_side.clone())
+    .h(drawing_side)
+    .pointer_events(PointerEvents::None);
+
+    let mut el = view()
+        .relative()
+        .w(move || px(size_w.get() as f32))
+        .h(move || px(size_h.get() as f32))
+        .child(drawing);
 
     if can_drag {
         let rt_down = Rc::clone(&rt);
@@ -428,6 +494,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                                 }
                                 d.grabbed = true;
                                 r.engine.set_gaze(None);
+                                r.player.set_held(true);
                                 newly = true;
                             }
                             r.drag = Some(d);
@@ -547,6 +614,7 @@ impl Counter {
 mod tests {
     use super::*;
     use crate::data::PRESETS;
+    use crate::shapes::SHAPES;
     use crate::render::{HeadlessSink, render_avatar_frame};
 
     #[test]
@@ -578,7 +646,8 @@ mod tests {
     fn renders_all_shapes_and_states() {
         let states = ["idle", "thinking", "searching", "waiting", "sleeping", "finished"];
         let mut sink = HeadlessSink::default();
-        for shape in &SHAPES {
+        let player = FlatPlayer::default();
+        for (index, shape) in SHAPES.iter().enumerate() {
             let mut eng = AvatarEngine::new(seed_of_name(shape.id), false);
             eng.set_outline_states(true);
             for f in 0..60 {
@@ -587,7 +656,7 @@ mod tests {
                 }
                 eng.advance(1.0 / 60.0);
                 let frame = eng.frame();
-                render_flat_frame(&mut sink, 300.0, 300.0, shape, &frame, &COLORS[0]);
+                render_flat_frame(&mut sink, 300.0, 300.0, index, &frame, &COLORS[0], &player);
             }
         }
         assert!(sink.ops > 10_000);
@@ -615,18 +684,15 @@ mod tests {
     }
 
     #[test]
-    fn outline_states_keep_the_shape_instead_of_a_spinner() {
-        for state in ["thinking", "searching", "waiting"] {
-            let mut eng = AvatarEngine::new(1, false);
-            eng.set_outline_states(true);
-            eng.set_state(state);
-            for _ in 0..60 {
-                eng.advance(1.0 / 60.0);
-            }
-            let frame = eng.frame();
-            assert!(frame.spinner.is_none(), "{state} turned into a spinner");
-            let outline = frame.outline.expect("an outline motion");
-            assert!(outline.amount > 0.5, "{state} outline motion at {}", outline.amount);
+    fn searching_keeps_the_shape_instead_of_a_spinner() {
+        let mut eng = AvatarEngine::new(1, false);
+        eng.set_outline_states(true);
+        eng.set_state("searching");
+        for _ in 0..60 {
+            eng.advance(1.0 / 60.0);
         }
+        let frame = eng.frame();
+        assert!(frame.spinner.is_none());
+        assert!(frame.outline.expect("an outline motion").amount > 0.5);
     }
 }

@@ -1973,6 +1973,8 @@ pub fn resolve_state_index(name: &str) -> Option<u8> {
         "radar" => "searching",
         "orbit" => "waiting",
         "loading" => "progress",
+        "queued" => "waiting",
+        "stopping" => "powering-down",
         other => other,
     };
     match canonical {
