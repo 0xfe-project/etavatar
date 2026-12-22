@@ -6,7 +6,7 @@
  * Every silhouette is star-shaped about its centre and stored the same way: its radius at
  * `SHAPE_SAMPLES` evenly spaced angles, from the +x axis towards +y (down, as on a canvas), in units
  * of the body radius. Sharing one form lets any silhouette turn into any other point by point, and
- * lets the outline motions of the thinking, searching and waiting states warp any of them alike.
+ * lets the flat states bend any of them alike.
  *
  * Run with `bun scripts/generate-shape-data.ts` after changing a silhouette below.
  */
@@ -133,6 +133,59 @@ function roundedPolygon(sides: number, radius: number, rc: number, rotationDeg: 
 const union = (...profiles: number[][]) =>
   ANGLES.map((_, i) => Math.max(...profiles.map((r) => r[i]!)));
 
+type Field = (x: number, y: number) => number;
+
+/** The union of fields, joined with a fillet of width `k`. */
+const blend = (k: number, ...fields: Field[]): Field => (x, y) =>
+  fields.reduce((d, f) => {
+    const e = f(x, y);
+    const h = Math.max(0, k - Math.abs(d - e)) / k;
+    return Math.min(d, e) - (h * h * k) / 4;
+  }, 1e9);
+
+const ball = (cx: number, cy: number, r: number): Field => (x, y) => Math.hypot(x - cx, y - cy) - r;
+
+const oval = (cx: number, cy: number, rx: number, ry: number, turn = 0): Field => {
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return (x, y) => {
+    const u = ((x - cx) * c + (y - cy) * s) / rx;
+    const v = (-(x - cx) * s + (y - cy) * c) / ry;
+    return (Math.hypot(u, v) - 1) * Math.min(rx, ry);
+  };
+};
+
+/** A bent limb along the curve `a` → `b` → `c`, each end `[x, y, radius]`. */
+function limb(a: number[], b: number[], c: number[], steps: number): Field {
+  const at = (i: number) => {
+    const t = i / steps;
+    return a.map((v, k) => (1 - t) ** 2 * v + 2 * t * (1 - t) * b[k]! + t * t * c[k]!);
+  };
+  const pts = Array.from({ length: steps + 1 }, (_, i) => at(i));
+  return (x, y) =>
+    Math.min(
+      ...pts.slice(1).map((q, i) => {
+        const p = pts[i]!;
+        const ex = q[0]! - p[0]!;
+        const ey = q[1]! - p[1]!;
+        const len = ex * ex + ey * ey || 1e-6;
+        const t = Math.max(0, Math.min(1, ((x - p[0]!) * ex + (y - p[1]!) * ey) / len));
+        return Math.hypot(x - p[0]! - ex * t, y - p[1]! - ey * t) - (p[2]! + (q[2]! - p[2]!) * t);
+      })
+    );
+}
+
+/** The far crossing of each ray with the inside of a field. */
+function fromField(field: Field): number[] {
+  return ANGLES.map((a) => {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    let r = 1.6;
+    while (r > 0.2 && field(c * r, s * r) > 0) r -= 0.001;
+    return r;
+  });
+}
+
 const OUTLINES: Record<ShapeId, () => number[]> = {
   claude: () =>
     normalize(
@@ -227,6 +280,63 @@ const OUTLINES: Record<ShapeId, () => number[]> = {
     ),
   onigiri: () =>
     normalize(roundedPolygon(3, 1.08, 0.6, -90), 1.04),
+  // A round hen: a three-lobed comb and two stub wings held low.
+  chicken: () =>
+    normalize(
+      fromField(
+        blend(
+          0.035,
+          oval(0, 0.14, 0.86, 0.82),
+          ball(-0.3, -0.78, 0.2),
+          ball(0.02, -0.92, 0.23),
+          ball(0.34, -0.76, 0.19),
+          oval(-0.86, 0.3, 0.17, 0.26, 0.5),
+          oval(0.86, 0.3, 0.17, 0.26, -0.5)
+        )
+      ),
+      1.12
+    ),
+  // A broad head between two hanging ears.
+  dog: () =>
+    normalize(
+      fromField(
+        blend(
+          0.05,
+          oval(0, 0.08, 0.74, 0.84),
+          oval(0, 0.4, 0.62, 0.5),
+          limb([-0.5, -0.62, 0.2], [-1.08, -0.72, 0.2], [-1.0, 0.28, 0.25], 8),
+          limb([0.5, -0.62, 0.2], [1.08, -0.72, 0.2], [1.0, 0.28, 0.25], 8)
+        )
+      ),
+      1.12
+    ),
+  // A lemon on a slant: a stalk at the high end, a blunt nub at the low one.
+  lemon: () =>
+    normalize(
+      fromField(
+        blend(
+          0.1,
+          oval(0, 0.04, 0.9, 0.78, -0.5),
+          limb([0.6, -0.36, 0.2], [0.85, -0.5, 0.15], [0.94, -0.56, 0.13], 4),
+          limb([-0.6, 0.42, 0.24], [-0.8, 0.52, 0.16], [-0.88, 0.57, 0.13], 4)
+        )
+      ),
+      1.12
+    ),
+  // A wide head with an eye bulging out of each top corner.
+  frog: () =>
+    normalize(
+      fromField(
+        blend(
+          0.14,
+          oval(0, 0.12, 0.96, 0.72),
+          oval(0, -0.2, 0.62, 0.5),
+          ball(-0.52, -0.46, 0.27),
+          ball(0.52, -0.46, 0.27)
+        )
+      ),
+      1.1
+    ),
 };
 
 const f = (v: number) => {
@@ -241,13 +351,14 @@ const out: string[] = [
   '//! towards +y (down), in units of the body radius.',
   '',
   `pub const SHAPE_SAMPLES: usize = ${SHAPE_SAMPLES};`,
+  `pub const SHAPE_COUNT: usize = ${SHAPES.length};`,
   '',
   'pub struct ShapeDef {',
   "    pub id: &'static str,",
   '    pub radii: [f32; SHAPE_SAMPLES],',
   '}',
   '',
-  `pub static SHAPES: [ShapeDef; ${SHAPES.length}] = [`,
+  'pub static SHAPES: [ShapeDef; SHAPE_COUNT] = [',
 ];
 
 for (const shape of SHAPES) {

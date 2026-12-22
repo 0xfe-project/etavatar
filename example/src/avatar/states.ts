@@ -11,7 +11,7 @@ export type FaceName =
 
 export type GestureName = 'nod' | 'bounce' | 'spin';
 
-/** Full 17 Lifecycle states supported by etavatar */
+/** The lifecycle states of an avatar */
 export type LifecycleStateId =
   | 'idle'
   | 'listening'
@@ -24,10 +24,15 @@ export type LifecycleStateId =
   | 'running'
   | 'computing'
   | 'controlling'
+  | 'progress'
   | 'waiting'
+  | 'queued'
   | 'blocked'
+  | 'sending'
+  | 'receiving'
   | 'finished'
   | 'failed'
+  | 'stopping'
   | 'sleeping'
   | 'waking';
 
@@ -37,20 +42,41 @@ export interface LifecycleOption {
   hint: string;
 }
 
-/** 11 distinct visual lifecycle states shown in the studio switcher */
-export const STUDIO_LIFECYCLE_STATES: LifecycleOption[] = [
-  { id: 'idle', label: '待机', hint: 'idle' },
-  { id: 'listening', label: '倾听', hint: 'listening' },
-  { id: 'thinking', label: '思考', hint: 'thinking' },
-  { id: 'searching', label: '搜索', hint: 'searching' },
-  { id: 'streaming', label: '输出', hint: 'streaming' },
-  { id: 'working', label: '执行', hint: 'working' },
-  { id: 'waiting', label: '等待', hint: 'waiting' },
-  { id: 'blocked', label: '阻塞', hint: 'blocked' },
-  { id: 'finished', label: '完成', hint: 'finished' },
-  { id: 'failed', label: '失败', hint: 'failed' },
-  { id: 'sleeping', label: '休眠', hint: 'sleeping' },
-];
+/** The states the studio switches between: those that look different in each mode */
+export const STUDIO_LIFECYCLE_STATES: Record<'3d' | '2d', LifecycleOption[]> = {
+  '3d': [
+    { id: 'idle', label: '待机', hint: 'idle' },
+    { id: 'listening', label: '倾听', hint: 'listening' },
+    { id: 'thinking', label: '思考', hint: 'thinking' },
+    { id: 'searching', label: '搜索', hint: 'searching' },
+    { id: 'streaming', label: '输出', hint: 'streaming' },
+    { id: 'working', label: '执行', hint: 'working' },
+    { id: 'waiting', label: '等待', hint: 'waiting' },
+    { id: 'blocked', label: '阻塞', hint: 'blocked' },
+    { id: 'finished', label: '完成', hint: 'finished' },
+    { id: 'failed', label: '失败', hint: 'failed' },
+    { id: 'sleeping', label: '休眠', hint: 'sleeping' },
+  ],
+  '2d': [
+    { id: 'idle', label: '待机', hint: 'idle' },
+    { id: 'listening', label: '倾听', hint: 'listening' },
+    { id: 'thinking', label: '思考', hint: 'thinking' },
+    { id: 'searching', label: '搜索', hint: 'searching' },
+    { id: 'working', label: '执行', hint: 'working' },
+    { id: 'streaming', label: '输出', hint: 'streaming' },
+    { id: 'progress', label: '进度', hint: 'progress' },
+    { id: 'waiting', label: '等待', hint: 'waiting' },
+    { id: 'queued', label: '排队', hint: 'queued' },
+    { id: 'blocked', label: '阻塞', hint: 'blocked' },
+    { id: 'sending', label: '发送', hint: 'sending' },
+    { id: 'receiving', label: '接收', hint: 'receiving' },
+    { id: 'finished', label: '完成', hint: 'finished' },
+    { id: 'failed', label: '失败', hint: 'failed' },
+    { id: 'stopping', label: '停止', hint: 'stopping' },
+    { id: 'sleeping', label: '休眠', hint: 'sleeping' },
+    { id: 'waking', label: '唤醒', hint: 'waking' },
+  ],
+};
 
 export const LIFECYCLE_LABELS: Record<string, string> = {
   idle: '待机',
@@ -64,10 +90,15 @@ export const LIFECYCLE_LABELS: Record<string, string> = {
   running: '运行',
   computing: '计算',
   controlling: '操控',
+  progress: '进度',
   waiting: '等待',
+  queued: '排队',
   blocked: '阻塞',
+  sending: '发送',
+  receiving: '接收',
   finished: '完成',
   failed: '失败',
+  stopping: '停止',
   sleeping: '休眠',
   waking: '唤醒',
   drowsy: '犯困',
@@ -108,3 +139,6 @@ export const GESTURE_OPTIONS: GestureOption[] = [
   { id: 'bounce', label: '弹跳' },
   { id: 'spin', label: '转圈' },
 ];
+
+/** How much of the job the studio can show as done */
+export const PROGRESS_STEPS = [0, 0.25, 0.5, 0.75, 1];

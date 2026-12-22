@@ -23,6 +23,7 @@ export interface EtavatarProps {
   color: () => ColorId;
   state?: () => LifecycleStateId;
   stateSeq?: () => number;
+  progress?: () => number;
   face?: () => FaceName | null;
   gesture?: () => { id: GestureName; seq: number } | null;
   size: () => number;
@@ -59,6 +60,7 @@ export function Etavatar(props: EtavatarProps) {
       color={props.color() ?? DEFAULT_COLOR}
       state={props.state?.() ?? 'idle'}
       stateSeq={props.stateSeq?.() ?? 0}
+      progress={props.progress?.() ?? 0}
       face={props.face?.() ?? ''}
       gesture={props.gesture?.()?.id ?? ''}
       gestureSeq={props.gesture?.()?.seq ?? 0}

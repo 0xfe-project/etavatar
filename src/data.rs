@@ -54,12 +54,44 @@ pub struct CharacterFaceDef {
     pub perspective: f64,
 }
 
+/// The colour of a detail, worked out from the avatar's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tone {
+    /// The body's colour, this far towards white.
+    Pale(f64),
+    /// The colour of the eyes.
+    Eye,
+}
+
+/// A solid part of the face with a colour of its own: a beak, a muzzle, a nose.
+#[derive(Debug, Clone, Copy)]
+pub struct DetailDef {
+    pub part: BodyNodeDef,
+    pub tone: Tone,
+}
+
+/// What a face carries besides two eyes on the head.
+#[derive(Debug, Clone, Copy)]
+pub struct FeaturesDef {
+    pub details: &'static [DetailDef],
+    /// The body nodes the eyes sit on, left and right, instead of the head.
+    pub eye_nodes: Option<[usize; 2]>,
+    /// A coloured ring round each pupil.
+    pub iris: Option<[u8; 3]>,
+    /// A closed smile drawn on the head: half its width, the height of its corners and how far its
+    /// middle hangs below them.
+    pub smile: Option<[f64; 3]>,
+}
+
+const PLAIN: FeaturesDef = FeaturesDef { details: &[], eye_nodes: None, iris: None, smile: None };
+
 #[derive(Debug, Clone, Copy)]
 pub struct PresetDef {
     pub id: &'static str,
     pub primary: SurfaceConfig,
     pub nodes: &'static [BodyNodeDef],
     pub face: CharacterFaceDef,
+    pub features: FeaturesDef,
 }
 
 static PRESET_NODES_0: [BodyNodeDef; 8] = [
@@ -125,102 +157,201 @@ static PRESET_NODES_15: [BodyNodeDef; 1] = [
     BodyNodeDef { surface: SurfaceConfig { kind: SurfaceType::Capsule, width: 26.0, height: 54.0, depth: 26.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 }, position: [12.0, 124.0, -10.0], rotation: [0.0, 0.0, -22.0], follows_head: true },
 ];
 
-pub const PRESETS: [PresetDef; 16] = [
+const fn ball(size: [f64; 3], position: [f64; 3], rotation: [f64; 3]) -> BodyNodeDef {
+    solid(SurfaceType::Sphere, size, [0.0; 3], position, rotation)
+}
+
+/// A cone's `rounding` is that of its flanks, its tip and its base.
+const fn solid(kind: SurfaceType, size: [f64; 3], rounding: [f64; 3], position: [f64; 3], rotation: [f64; 3]) -> BodyNodeDef {
+    let [width, height, depth] = size;
+    let [morph_roundness, tip_roundness, base_roundness] = rounding;
+    BodyNodeDef { surface: SurfaceConfig { kind, width, height, depth, roundness: 1.0, morph_roundness, tip_roundness, base_roundness, top_scale: 0.82, bottom_scale: 1.08 }, position, rotation, follows_head: true }
+}
+
+/// A round hen: a comb of three lobes and two stub wings, held low.
+static CHICKEN_NODES: [BodyNodeDef; 5] = [
+    ball([46.0, 50.0, 40.0], [-34.0, -90.0, 0.0], [0.0; 3]),
+    ball([54.0, 58.0, 44.0], [2.0, -104.0, 0.0], [0.0; 3]),
+    ball([44.0, 48.0, 40.0], [38.0, -88.0, 0.0], [0.0; 3]),
+    ball([44.0, 76.0, 84.0], [-96.0, 26.0, -6.0], [0.0, 0.0, 24.0]),
+    ball([44.0, 76.0, 84.0], [96.0, 26.0, -6.0], [0.0, 0.0, -24.0]),
+];
+static CHICKEN_DETAILS: [DetailDef; 1] = [
+    DetailDef { part: solid(SurfaceType::Cone, [42.0, 50.0, 30.0], [0.5, 0.7, 0.6], [0.0, 28.0, 98.0], [-122.0, 0.0, 0.0]), tone: Tone::Pale(0.72) },
+];
+
+/// A broad head between two hanging ears.
+static DOG_NODES: [BodyNodeDef; 6] = [
+    ball([124.0, 78.0, 60.0], [-54.0, -58.0, -30.0], [0.0, 0.0, -6.0]),
+    ball([124.0, 78.0, 60.0], [54.0, -58.0, -30.0], [0.0, 0.0, 6.0]),
+    ball([78.0, 112.0, 54.0], [-90.0, -44.0, -22.0], [0.0, 0.0, 20.0]),
+    ball([78.0, 112.0, 54.0], [90.0, -44.0, -22.0], [0.0, 0.0, -20.0]),
+    ball([66.0, 122.0, 48.0], [-107.0, -17.0, -18.0], [0.0, 0.0, 9.0]),
+    ball([66.0, 122.0, 48.0], [107.0, -17.0, -18.0], [0.0, 0.0, -9.0]),
+];
+static DOG_DETAILS: [DetailDef; 2] = [
+    DetailDef { part: ball([84.0, 62.0, 68.0], [0.0, 46.0, 68.0], [0.0; 3]), tone: Tone::Pale(0.55) },
+    DetailDef { part: ball([30.0, 21.0, 22.0], [0.0, 28.0, 92.0], [0.0; 3]), tone: Tone::Eye },
+];
+
+/// A lemon on a slant: a blunt nub at the low end, a stalk at the high one.
+static LEMON_NODES: [BodyNodeDef; 7] = [
+    ball([216.0, 184.0, 184.0], [0.0, 0.0, -4.0], [0.0, 0.0, -28.0]),
+    ball([136.0, 104.0, 104.0], [-50.0, 27.0, -40.0], [0.0, 0.0, -28.0]),
+    ball([96.0, 68.0, 68.0], [-79.0, 42.0, -24.0], [0.0, 0.0, -28.0]),
+    ball([64.0, 46.0, 46.0], [-99.0, 53.0, -4.0], [0.0, 0.0, -28.0]),
+    ball([124.0, 90.0, 90.0], [57.0, -30.0, -40.0], [0.0, 0.0, -28.0]),
+    ball([86.0, 52.0, 52.0], [85.0, -46.0, -24.0], [0.0, 0.0, -28.0]),
+    ball([52.0, 32.0, 32.0], [108.0, -59.0, -4.0], [0.0, 0.0, -30.0]),
+];
+
+/// A wide frog head, an eye bulging out of each top corner.
+static FROG_NODES: [BodyNodeDef; 3] = [
+    ball([74.0, 80.0, 74.0], [-62.0, -60.0, 40.0], [0.0; 3]),
+    ball([74.0, 80.0, 74.0], [62.0, -60.0, 40.0], [0.0; 3]),
+    ball([176.0, 124.0, 140.0], [0.0, -30.0, 0.0], [0.0; 3]),
+];
+
+pub const PRESETS: [PresetDef; 20] = [
     PresetDef {
         id: "sunee",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 182.957, height: 185.548, depth: 100.012, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_0,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.077, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "strobi",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 240.0, height: 240.0, depth: 240.037, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_1,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.058, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "cloudee",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 159.787, height: 159.787, depth: 159.78, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_2,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.013, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "cubee",
         primary: SurfaceConfig { kind: SurfaceType::Cube, width: 191.499, height: 191.499, depth: 171.958, roundness: 0.733, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_3,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.073, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "citrus",
         primary: SurfaceConfig { kind: SurfaceType::Cone, width: 252.709, height: 274.967, depth: 225.0, roundness: 0.0, morph_roundness: 1.147, tip_roundness: 0.744, base_roundness: 1.344, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_4,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: 0.182, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "nova",
         primary: SurfaceConfig { kind: SurfaceType::Capsule, width: 205.0, height: 270.0, depth: 205.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_5,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.027, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "freddy",
         primary: SurfaceConfig { kind: SurfaceType::Cube, width: 174.732, height: 149.475, depth: 125.596, roundness: 0.762, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_6,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.058, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "kirby",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 240.0, height: 240.0, depth: 240.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_7,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.058, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "onee",
         primary: SurfaceConfig { kind: SurfaceType::Cone, width: 250.0, height: 182.007, depth: 225.0, roundness: 0.0, morph_roundness: 1.2, tip_roundness: 2.0, base_roundness: 2.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_8,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: 0.205, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "triangle",
         primary: SurfaceConfig { kind: SurfaceType::Cone, width: 256.0, height: 245.0, depth: 220.0, roundness: 0.0, morph_roundness: 0.25, tip_roundness: 0.85, base_roundness: 0.95, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_9,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: 0.16, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "hexagon",
         primary: SurfaceConfig { kind: SurfaceType::Hexagon, width: 248.0, height: 240.0, depth: 165.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_10,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.04, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "ghost",
         primary: SurfaceConfig { kind: SurfaceType::Capsule, width: 196.0, height: 215.0, depth: 182.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_11,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.14, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "bean",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 175.0, height: 152.0, depth: 146.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_12,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.06, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "flower",
         primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 156.0, height: 156.0, depth: 116.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_13,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.04, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "diamond",
         primary: SurfaceConfig { kind: SurfaceType::Diamond, width: 245.0, height: 265.0, depth: 215.0, roundness: 0.75, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_14,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.02, perspective: 1.0 },
+        features: PLAIN,
     },
     PresetDef {
         id: "leaf",
         primary: SurfaceConfig { kind: SurfaceType::Diamond, width: 196.0, height: 256.0, depth: 132.0, roundness: 1.15, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
         nodes: &PRESET_NODES_15,
         face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.04, perspective: 1.0 },
+        features: PLAIN,
+    },
+    PresetDef {
+        id: "chicken",
+        primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 200.0, height: 190.0, depth: 190.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &CHICKEN_NODES,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.12, perspective: 1.0 },
+        features: FeaturesDef { details: &CHICKEN_DETAILS, ..PLAIN },
+    },
+    PresetDef {
+        id: "dog",
+        primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 180.0, height: 196.0, depth: 176.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &DOG_NODES,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.1, eye_shift_y: -0.22, perspective: 1.0 },
+        features: FeaturesDef { details: &DOG_DETAILS, ..PLAIN },
+    },
+    PresetDef {
+        id: "lemon",
+        primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 196.0, height: 180.0, depth: 182.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &LEMON_NODES,
+        face: CharacterFaceDef { eye_width: 1.0, eye_height: 1.0, eye_gap: 1.0, eye_shift_y: -0.02, perspective: 1.0 },
+        features: PLAIN,
+    },
+    PresetDef {
+        id: "frog",
+        primary: SurfaceConfig { kind: SurfaceType::Sphere, width: 240.0, height: 186.0, depth: 190.0, roundness: 1.0, morph_roundness: 0.0, tip_roundness: 0.0, base_roundness: 0.0, top_scale: 0.82, bottom_scale: 1.08 },
+        nodes: &FROG_NODES,
+        face: CharacterFaceDef { eye_width: 0.76, eye_height: 0.74, eye_gap: 1.0, eye_shift_y: 0.05, perspective: 1.0 },
+        features: FeaturesDef { eye_nodes: Some([0, 1]), iris: Some([47, 158, 99]), smile: Some([38.0, 22.0, 9.0]), ..PLAIN },
     },
 ];
 
@@ -242,6 +373,10 @@ pub fn preset_index(id: &str) -> usize {
         "flower" => 13,
         "diamond" => 14,
         "leaf" => 15,
+        "chicken" => 16,
+        "dog" => 17,
+        "lemon" => 18,
+        "frog" => 19,
         _ => 0,
     }
 }
@@ -1973,6 +2108,8 @@ pub fn resolve_state_index(name: &str) -> Option<u8> {
         "radar" => "searching",
         "orbit" => "waiting",
         "loading" => "progress",
+        "queued" => "waiting",
+        "stopping" => "powering-down",
         other => other,
     };
     match canonical {

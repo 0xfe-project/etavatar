@@ -10,12 +10,12 @@ import {
   windowSize,
 } from 'nsh';
 import { Window } from 'nsh/desktop';
+import { Avatars } from 'etavatar';
 import {
   COLORS,
   DEFAULT_COLOR,
   DEFAULT_MODE,
   DEFAULT_PRESET,
-  encodeAvatarSeed,
   mapPresetForMode,
   PRESETS,
   RANDOM_COLORS,
@@ -29,6 +29,7 @@ import {
   FACE_OPTIONS,
   GESTURE_OPTIONS,
   LIFECYCLE_LABELS,
+  PROGRESS_STEPS,
   STUDIO_LIFECYCLE_STATES,
   type FaceName,
   type GestureName,
@@ -80,6 +81,7 @@ function App() {
   const color = signal<ColorId>(DEFAULT_COLOR);
   const lifecycleState = signal<LifecycleStateId>('idle');
   const stateSeq = signal(0);
+  const progress = signal(0);
   const faceOverride = signal<FaceName | null>(null);
   const gesture = signal<{ id: GestureName; seq: number } | null>(null);
   const liveStatus = signal<AvatarLiveStatus>({
@@ -101,7 +103,7 @@ function App() {
   });
 
   const activeShapes = computed<readonly { id: AvatarPresetId; label: string }[]>(() => (mode() === '3d' ? PRESETS : SHAPES));
-  const seedText = computed(() => encodeAvatarSeed(preset(), color(), mode()));
+  const seedText = computed(() => Avatars.encode(mode(), preset(), color()));
   const liveStateLabel = computed(() => {
     const st = liveStatus();
     if (st.dragging) return '转头中';
@@ -234,6 +236,7 @@ function App() {
               color={color}
               state={lifecycleState}
               stateSeq={stateSeq}
+              progress={progress}
               face={faceOverride}
               gesture={gesture}
               size={heroSize}
@@ -269,7 +272,7 @@ function App() {
               </Text>
             </View>
 
-            {/* Lifecycle states (11 distinct visual states) */}
+            {/* Lifecycle states */}
             <View style={{ width: '100%', maxWidth: 460, gap: 8, alignItems: 'center' }}>
               <Text style={{ fontSize: 11, fontWeight: '600', color: pal().muted }}>
                 状态 Lifecycle
@@ -282,7 +285,7 @@ function App() {
                   gap: 7,
                 }}
               >
-                <Each of={STUDIO_LIFECYCLE_STATES}>
+                <Each of={STUDIO_LIFECYCLE_STATES[mode()]} key={(item) => item.id}>
                   {(item) => {
                     const selected = computed(() => liveStatus().state === item().id);
                     return (
@@ -313,6 +316,42 @@ function App() {
                 </Each>
               </View>
             </View>
+
+            {/* How much of the job is done */}
+            <If when={mode() === '2d' && lifecycleState() === 'progress'}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <Text style={{ fontSize: 11, color: pal().muted }}>完成度</Text>
+                <Each of={PROGRESS_STEPS}>
+                  {(step) => {
+                    const selected = computed(() => progress() === step());
+                    return (
+                      <View
+                        onPress={() => progress.set(step())}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: selected() ? pal().activeBg : pal().line,
+                          backgroundColor: selected() ? pal().activeBg : pal().surface,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selected() ? '600' : '500',
+                            color: selected() ? pal().activeInk : pal().ink,
+                          }}
+                        >
+                          {`${step() * 100}%`}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
 
             {/* Decoupled Face preview (updates live mid-animation) */}
             <View style={{ width: '100%', maxWidth: 460, gap: 8, alignItems: 'center' }}>
