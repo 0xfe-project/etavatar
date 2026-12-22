@@ -5,11 +5,12 @@ use std::f64::consts::PI;
 use nsh_core::canvas::{LineCap, LineJoin};
 use nsh_core::prelude::*;
 
-use crate::data::{ColorDef, PresetDef};
+use crate::data::{BodyNodeDef, ColorDef, PresetDef, Tone};
 use crate::engine::{EngineFrame, REST_ZOOM, SpinnerFrame};
 use crate::faces::{MAX_EYE_POINTS, eye_outline, eye_point_on_face, eye_reach};
+use crate::liquid::tint;
 use crate::math::{
-    Vec2, frame_orientation, mul_quat, quat_from_euler, radians, rotate_quat,
+    Quat, Vec2, frame_orientation, mul_quat, quat_from_euler, radians, rotate_quat,
 };
 use crate::spinners::SpinnerMark;
 use crate::surfaces::{
@@ -23,6 +24,11 @@ const DROP_DISC: f64 = 0.77;
 const BAR_END_STEPS: usize = 10;
 const ACCESSORY_FRONT_CROSSING_RATIO: f64 = 0.1;
 const MAX_NODES: usize = 16;
+/// The line of a smile and the points it is drawn through.
+const SMILE_WIDTH: f64 = 8.0;
+const SMILE_POINTS: usize = 13;
+/// How squarely a point of it has to face the viewer; with less than half left it is not drawn.
+const SMILE_FACING: f64 = 0.22;
 
 pub trait RenderSink {
     fn save(&mut self);
@@ -637,6 +643,136 @@ pub(crate) fn emit_spinner_core<S: RenderSink>(
     }
 }
 
+/// The pose of a part that sits on the head, or beside it.
+fn node_pose(node: &BodyNodeDef, head_orient: Quat, perspective: f64) -> PoseTransform {
+    let base = if node.follows_head { head_orient } else { [1.0, 0.0, 0.0, 0.0] };
+    let [x, y, z] = node.rotation.map(radians);
+    PoseTransform::new(
+        mul_quat(base, quat_from_euler(x, y, z)),
+        rotate_quat(base, node.position),
+        perspective,
+    )
+}
+
+/// How far a part is towards the viewer, and whether it is drawn over the head.
+fn node_depth(node: &BodyNodeDef, head_orient: Quat) -> (f64, bool) {
+    let base = if node.follows_head { head_orient } else { [1.0, 0.0, 0.0, 0.0] };
+    let depth = rotate_quat(base, node.position)[2];
+    let radius = node_camera_depth_radius(base, node.rotation.map(radians), &node.surface);
+    (depth, depth > radius * ACCESSORY_FRONT_CROSSING_RATIO)
+}
+
+/// The outline of an eye that sits on a ball of its own, level with the ball's middle.
+fn project_eye_on_node(
+    preset: &PresetDef,
+    node: &BodyNodeDef,
+    pose: &PoseTransform,
+    frame: &EngineFrame,
+    index: usize,
+) -> Option<([Vec2; MAX_EYE_POINTS], usize)> {
+    let side = if index == 0 { -1.0 } else { 1.0 };
+    let face_radius = preset.primary.width.min(preset.primary.height) * 0.5;
+    let size = frame.eye_scales[index] * frame.eye_size;
+    let mut raw = [[0.0; 2]; MAX_EYE_POINTS];
+    let n = eye_outline(&frame.eyes[index], size, frame.lids, &mut raw);
+    if n < 3 {
+        return None;
+    }
+    let sampler = FrontSampler::new(&node.surface);
+    let mut facing = 0.0;
+    for p in &mut raw[..n] {
+        let sample = sampler.sample(
+            side * p[0] * preset.face.eye_width * face_radius,
+            (preset.face.eye_shift_y - p[1] * preset.face.eye_height) * face_radius,
+        );
+        *p = pose.project_local(sample.point);
+        facing += rotate_quat(pose.orientation, sample.normal)[2];
+    }
+    (facing > 0.0).then_some((raw, n))
+}
+
+/// An eye on its own ball, cut off where the ball ends. The path drawn last is the ball's outline.
+fn emit_eye_on_node<S: RenderSink>(
+    sink: &mut S,
+    preset: &PresetDef,
+    node: &BodyNodeDef,
+    pose: &PoseTransform,
+    frame: &EngineFrame,
+    index: usize,
+    color: &ColorDef,
+) {
+    let Some((points, n)) = project_eye_on_node(preset, node, pose, frame, index) else {
+        return;
+    };
+    sink.save();
+    sink.clip();
+    if let Some(iris) = preset.features.iris {
+        let centre = [0, 1].map(|k| points[..n].iter().map(|p| p[k]).sum::<f64>() / n as f64);
+        // wide open only: a closed or smiling eye is a line
+        let across = |angle: f64| {
+            let (s, c) = angle.sin_cos();
+            points[..n]
+                .iter()
+                .map(|p| ((p[0] - centre[0]) * c + (p[1] - centre[1]) * s).abs())
+                .fold(0.0, f64::max)
+        };
+        let up = rotate_quat(pose.orientation, [0.0, 1.0, 0.0]);
+        let along = up[1].atan2(up[0]);
+        let (rx, ry) = (across(along + PI * 0.5), across(along));
+        if ry > rx * 1.4 {
+            sink.fill_rgb(iris);
+            sink.begin_path();
+            sink.ellipse(
+                centre[0] as f32,
+                centre[1] as f32,
+                (ry * 1.28) as f32,
+                (rx * 2.5) as f32,
+                along as f32,
+                0.0,
+                (2.0 * PI) as f32,
+            );
+            sink.close_path();
+            sink.fill();
+        }
+    }
+    sink.fill_rgb(color.eye_rgb);
+    emit_smooth_closed(sink, &points[..n]);
+    sink.fill();
+    sink.restore();
+}
+
+/// A smile drawn on the head, as much of it as faces the viewer.
+fn emit_smile<S: RenderSink>(
+    sink: &mut S,
+    [reach, corner, sag]: [f64; 3],
+    front_sampler: &FrontSampler,
+    pose: &PoseTransform,
+    color: &ColorDef,
+) {
+    let mut line = [[0.0f32; 2]; SMILE_POINTS];
+    let mut n = 0;
+    for i in 0..SMILE_POINTS {
+        let t = i as f64 / (SMILE_POINTS - 1) as f64 * 2.0 - 1.0;
+        let sample = front_sampler.sample(t * reach, corner + sag * (1.0 - t * t));
+        if rotate_quat(pose.orientation, sample.normal)[2] > SMILE_FACING {
+            line[n] = pose.project_local(sample.point).map(|v| v as f32);
+            n += 1;
+        }
+    }
+    if n * 2 < SMILE_POINTS {
+        return;
+    }
+    sink.stroke_rgb(color.eye_rgb);
+    sink.line_width(SMILE_WIDTH as f32);
+    sink.line_round();
+    sink.begin_path();
+    sink.move_to(line[0][0], line[0][1]);
+    for [x, y] in &line[1..n] {
+        sink.line_to(*x, *y);
+    }
+    sink.stroke();
+}
+
 pub fn render_avatar_frame<S: RenderSink>(
     sink: &mut S,
     width: f64,
@@ -674,80 +810,71 @@ pub fn render_avatar_frame<S: RenderSink>(
     let head_orient = frame_orientation(frame.rotation, frame.orientation);
     let head_pose = PoseTransform::new(head_orient, [0.0, 0.0, 0.0], preset.face.perspective);
 
-    // Sort body nodes into back and front (stack-only insertion sort)
-    let node_count = preset.nodes.len().min(MAX_NODES);
-    let mut node_order = [(0usize, 0.0f64, false); MAX_NODES];
-    for i in 0..node_count {
-        let node = &preset.nodes[i];
-        let orient = if node.follows_head {
-            head_orient
-        } else {
-            [1.0, 0.0, 0.0, 0.0]
-        };
-        let depth = rotate_quat(orient, node.position)[2];
-        let rot_rad = [
-            radians(node.rotation[0]),
-            radians(node.rotation[1]),
-            radians(node.rotation[2]),
-        ];
-        let front =
-            depth > node_camera_depth_radius(orient, rot_rad, &node.surface) * ACCESSORY_FRONT_CROSSING_RATIO;
-        node_order[i] = (i, depth, front);
+    let faceless = frame
+        .spinner
+        .as_ref()
+        .map(|s| s.amount >= 0.5)
+        .unwrap_or(false);
+
+    // The body nodes, then the details of the face, from the farthest to the nearest (stack only)
+    let nodes = &preset.nodes[..preset.nodes.len().min(MAX_NODES)];
+    let details = &preset.features.details[..preset.features.details.len().min(MAX_NODES - nodes.len())];
+    let part_count = nodes.len() + details.len();
+    let part = |i: usize| match i.checked_sub(nodes.len()) {
+        None => &nodes[i],
+        Some(d) => &details[d].part,
+    };
+    let mut order = [(0usize, 0.0f64, false); MAX_NODES];
+    for i in 0..part_count {
+        let (depth, front) = node_depth(part(i), head_orient);
+        order[i] = (i, depth, front);
     }
-    // Insertion sort by depth ascending
-    for i in 1..node_count {
-        let key = node_order[i];
+    // Insertion sort by depth ascending; a detail is painted on the body, so it comes after it
+    let after = |a: (usize, f64, bool), b: (usize, f64, bool)| {
+        (a.0 >= nodes.len(), a.1) > (b.0 >= nodes.len(), b.1)
+    };
+    for i in 1..part_count {
+        let key = order[i];
         let mut j = i;
-        while j > 0 && node_order[j - 1].1 > key.1 {
-            node_order[j] = node_order[j - 1];
+        while j > 0 && after(order[j - 1], key) {
+            order[j] = order[j - 1];
             j -= 1;
         }
-        node_order[j] = key;
+        order[j] = key;
     }
 
-    let emit_node = |sink: &mut S, idx: usize| {
-        let node = &preset.nodes[idx];
-        let base_orient = if node.follows_head {
-            head_orient
-        } else {
-            [1.0, 0.0, 0.0, 0.0]
-        };
-        let center = rotate_quat(base_orient, node.position);
-        let local_q = quat_from_euler(
-            radians(node.rotation[0]),
-            radians(node.rotation[1]),
-            radians(node.rotation[2]),
-        );
-        let node_pose = PoseTransform::new(
-            mul_quat(base_orient, local_q),
-            center,
-            preset.face.perspective,
-        );
-        emit_surface_path(sink, &node_pose, &node.surface);
-        sink.fill();
+    let emit_parts = |sink: &mut S, front: bool| {
+        if round >= 0.999 || !order[..part_count].iter().any(|o| o.2 == front) {
+            return;
+        }
+        sink.save();
+        sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
+        sink.fill_rgb(color.body_rgb);
+        for &(i, _, _) in order[..part_count].iter().filter(|o| o.2 == front) {
+            let node = part(i);
+            let pose = node_pose(node, head_orient, preset.face.perspective);
+            let detail = i.checked_sub(nodes.len()).map(|d| details[d].tone);
+            if detail.is_some() && faceless {
+                continue;
+            }
+            if let Some(tone) = detail {
+                sink.fill_rgb(match tone {
+                    Tone::Pale(k) => tint(color.body_rgb, k as f32),
+                    Tone::Eye => color.eye_rgb,
+                });
+            }
+            emit_surface_path(sink, &pose, &node.surface);
+            sink.fill();
+            let eye = preset.features.eye_nodes.and_then(|on| on.iter().position(|&n| n == i));
+            if let Some(index) = eye.filter(|_| !faceless) {
+                emit_eye_on_node(sink, preset, node, &pose, frame, index, color);
+            }
+        }
+        sink.restore();
     };
 
-    // 3. Back body nodes
-    if round < 0.999 {
-        let mut has_back = false;
-        for i in 0..node_count {
-            if !node_order[i].2 {
-                has_back = true;
-                break;
-            }
-        }
-        if has_back {
-            sink.save();
-            sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
-            sink.fill_rgb(color.body_rgb);
-            for i in 0..node_count {
-                if !node_order[i].2 {
-                    emit_node(sink, node_order[i].0);
-                }
-            }
-            sink.restore();
-        }
-    }
+    // 3. Parts behind the head
+    emit_parts(sink, false);
 
     // 4. Primary head + 5. Eyes clipped to head silhouette
     if round < 0.999 {
@@ -755,11 +882,6 @@ pub fn render_avatar_frame<S: RenderSink>(
         emit_surface_path(sink, &head_pose, &preset.primary);
         sink.fill();
 
-        let faceless = frame
-            .spinner
-            .as_ref()
-            .map(|s| s.amount >= 0.5)
-            .unwrap_or(false);
         if !faceless {
             let front_sampler = FrontSampler::new(&preset.primary);
             let look = EyeLook {
@@ -770,34 +892,20 @@ pub fn render_avatar_frame<S: RenderSink>(
             // Current path is still the head silhouette from `emit_surface_path` above.
             sink.clip();
             sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
-            sink.fill_rgb(color.eye_rgb);
-            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 0, look);
-            emit_eye(sink, preset, &front_sampler, &head_pose, frame, 1, look);
+            if let Some(smile) = preset.features.smile {
+                emit_smile(sink, smile, &front_sampler, &head_pose, color);
+            }
+            if preset.features.eye_nodes.is_none() {
+                sink.fill_rgb(color.eye_rgb);
+                emit_eye(sink, preset, &front_sampler, &head_pose, frame, 0, look);
+                emit_eye(sink, preset, &front_sampler, &head_pose, frame, 1, look);
+            }
             sink.restore();
         }
     }
 
-    // 6. Front body nodes
-    if round < 0.999 {
-        let mut has_front = false;
-        for i in 0..node_count {
-            if node_order[i].2 {
-                has_front = true;
-                break;
-            }
-        }
-        if has_front {
-            sink.save();
-            sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
-            sink.fill_rgb(color.body_rgb);
-            for i in 0..node_count {
-                if node_order[i].2 {
-                    emit_node(sink, node_order[i].0);
-                }
-            }
-            sink.restore();
-        }
-    }
+    // 6. Parts in front of the head
+    emit_parts(sink, true);
 
     // 7. Spinner core disc / drop
     if let Some(ref sp) = frame.spinner {

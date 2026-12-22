@@ -37,7 +37,7 @@ const DRAWN_SHAPES: usize = 16;
 const DRAWN_COLORS: usize = 8;
 
 /// The flat silhouette closest to each 3D preset.
-const PRESET_SHAPES: [(&str, &str); 16] = [
+const PRESET_SHAPES: [(&str, &str); 20] = [
     ("sunee", "claude"),
     ("strobi", "circle"),
     ("kirby", "pebble"),
@@ -54,6 +54,10 @@ const PRESET_SHAPES: [(&str, &str); 16] = [
     ("diamond", "diamond"),
     ("leaf", "leaf"),
     ("onee", "onigiri"),
+    ("chicken", "chicken"),
+    ("dog", "dog"),
+    ("lemon", "lemon"),
+    ("frog", "frog"),
 ];
 
 /// A colour an avatar can have.
@@ -198,6 +202,7 @@ mod tests {
             named("etavatar:v2:cloudee:mint"),
             ["3d", "cloudee", "cloud", "mint"]
         );
+        assert_eq!(named("etavatar:v2:frog:lemon"), ["3d", "frog", "frog", "lemon"]);
         assert_eq!(
             named("etavatar:v3:unicorn:mauve"),
             ["2d", "claude", "claude", "coral"]
