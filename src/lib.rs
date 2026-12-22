@@ -51,6 +51,10 @@ fn native(registry: &mut Registry) {
 // --- NativeAvatar component ---
 
 const GRAB_THRESHOLD: f64 = 4.0;
+/// An avatar this many points wide or less, as in a list, moves at half the frames: at that size the
+/// rest do not show, and a list can hold many at work.
+const SMALL: f64 = 48.0;
+const SMALL_FRAME: f64 = 1.0 / 34.0;
 /// A flat avatar's drawing, in sizes of its box: it jumps, stretches and throws things out of it.
 const FLAT_OVERDRAW: f64 = 1.5;
 
@@ -273,10 +277,11 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         });
     }
 
-    // 60fps native animation loop (skipped for frozen thumbnails or reduced motion)
+    // Native animation loop, a frame at a time (skipped for frozen thumbnails or reduced motion)
     {
         let rt = Rc::clone(&rt);
         let frozen_prop = props.frozen.clone();
+        let size_prop = props.size.clone();
         let emit_status = emit_status.clone();
         effect(move || {
             if frozen_prop.get() || reduce_motion() {
@@ -292,6 +297,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                 alive: Rc<RefCell<bool>>,
                 active_task: Rc<RefCell<Option<Spawned<()>>>>,
                 last_time: nsh_core::time::Instant,
+                size: Prop<f64>,
                 emit_status: impl Fn() + Clone + 'static,
                 bump: impl Fn() + Clone + 'static,
             ) {
@@ -304,10 +310,12 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                     if !*alive_c.borrow() {
                         return;
                     }
-                    let dt = now
-                        .saturating_duration_since(last_time)
-                        .as_secs_f64()
-                        .clamp(0.001, 0.05);
+                    let passed = now.saturating_duration_since(last_time).as_secs_f64();
+                    if passed < SMALL_FRAME && size.get_untracked() <= SMALL {
+                        schedule(rt_c, alive_c, active_c, last_time, size, emit_c, bump_c);
+                        return;
+                    }
+                    let dt = passed.clamp(0.001, 0.05);
                     let should_emit = {
                         let mut r = rt_c.borrow_mut();
                         r.engine.advance(dt);
@@ -320,7 +328,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                         emit_c();
                     }
                     bump_c();
-                    schedule(rt_c, alive_c, active_c, now, emit_c, bump_c);
+                    schedule(rt_c, alive_c, active_c, now, size, emit_c, bump_c);
                 });
                 *active_task.borrow_mut() = Some(handle);
             }
@@ -330,6 +338,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                 Rc::clone(&alive),
                 Rc::clone(&active_task),
                 nsh_core::time::Instant::now(),
+                size_prop.clone(),
                 emit_status.clone(),
                 bump,
             );
