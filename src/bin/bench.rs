@@ -163,21 +163,25 @@ fn main() {
     let painter_med_ms = painter_ms[runs / 2];
     let painter_us_per_frame = (painter_med_ms * 1000.0) / (total_frames as f64);
 
-    // --- Mode C: the flat states, over every silhouette, at a list's size and at the studio's ---
-    let flat_us = |motion: Motion, side: f64| {
+    // --- Mode C: the states, over every character of a mode, at a list's size and at the studio's ---
+    let state_us = |solid: bool, motion: Motion, side: f64| {
+        let bodies = if solid { PRESETS.len() } else { SHAPES.len() };
         let mut sink = HeadlessSink::default();
         let t0 = Instant::now();
-        for shape in 0..SHAPES.len() {
+        for body in 0..bodies {
             for f in 0..frames_per_preset {
                 let time = f as f32 / 20.0;
-                paint_motion(&mut sink, side, shape, &COLORS[0], motion, time, 0.5);
+                paint_motion(&mut sink, side, solid, body, &COLORS[0], motion, time, 0.5);
             }
         }
         black_box(sink.checksum);
-        t0.elapsed().as_secs_f64() * 1e6 / (SHAPES.len() * frames_per_preset) as f64
+        t0.elapsed().as_secs_f64() * 1e6 / (bodies * frames_per_preset) as f64
     };
-    flat_us(Motion::Listening, 32.0);
-    let per_motion_us = Motion::ALL.map(|m| (m.name(), flat_us(m, 32.0), flat_us(m, 300.0)));
+    state_us(false, Motion::Listening, 32.0);
+    state_us(true, Motion::Listening, 32.0);
+    let per_motion_us = [false, true].map(|solid| {
+        Motion::ALL.map(|m| (m.name(), state_us(solid, m, 32.0), state_us(solid, m, 300.0)))
+    });
 
     let rss = read_rss_bytes();
     let engine_size = std::mem::size_of::<AvatarEngine>();
@@ -211,12 +215,14 @@ fn main() {
         println!("    \"{}\": {:.3}{comma}", p.id, per_preset_us[i]);
     }
     println!("  }},");
-    println!("  \"flatStatesUs\": {{");
-    for (i, (name, small, large)) in per_motion_us.iter().enumerate() {
-        let comma = if i + 1 < per_motion_us.len() { "," } else { "" };
-        println!("    \"{name}\": {{ \"at32\": {small:.1}, \"at300\": {large:.1} }}{comma}");
+    for (mode, per_motion_us) in ["flat", "solid"].into_iter().zip(&per_motion_us) {
+        println!("  \"{mode}StatesUs\": {{");
+        for (i, (name, small, large)) in per_motion_us.iter().enumerate() {
+            let comma = if i + 1 < per_motion_us.len() { "," } else { "" };
+            println!("    \"{name}\": {{ \"at32\": {small:.1}, \"at300\": {large:.1} }}{comma}");
+        }
+        println!("  }},");
     }
-    println!("  }},");
     println!("  \"rssBytes\": {rss}");
     println!("}}");
 }

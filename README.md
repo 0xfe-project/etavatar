@@ -36,12 +36,12 @@ import { NativeAvatar } from 'etavatar';
 
 ### States
 
-`state` is one of `Avatars.states()`. In 2D the whole body acts most of them out, each character in
-its own way: a bear runs while `working`, a dog gallops, a lemon rolls.
+`state` is one of `Avatars.states()`. The whole body acts most of them out, flat and solid alike, each
+character in its own way: a bear runs while `working`, a dog gallops, a lemon rolls.
 
 - `sending`, `receiving`, `finished` and `waking` happen once, then the avatar rests. Raise
   `stateSeq` to play one again.
-- `progress` fills the silhouette up to the `progress` prop (0 to 1) and celebrates at 1.
+- `progress` fills the body up to the `progress` prop (0 to 1) and celebrates at 1.
 - `frozen`, and the system's reduced-motion setting, hold one pose of the state.
 
 ### Picking an avatar

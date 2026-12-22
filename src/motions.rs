@@ -1,17 +1,19 @@
-//! The states a flat avatar acts out with its whole body, and how each character does its work and
-//! celebrates. A motion is a pure function of the time since it began; [`FlatPlayer`] keeps track of
-//! which one is on, and lets one pose flow into the next.
+//! The states an avatar acts out with its whole body, flat or solid, and how each character does its
+//! work and celebrates. A motion is a pure function of the time since it began; [`FlatPlayer`] keeps
+//! track of which one is on, and lets one pose flow into the next.
 
 use std::f32::consts::{PI, TAU};
 
 use crate::data::ColorDef;
 use crate::liquid::{
-    Cone, Cones, Eye, EyeKind, Look, MarkAt, P, Pen, Silhouette, UNIT, bar, lerp, smin, tint,
+    Cone, Cones, Eye, EyeKind, Look, MarkAt, P, Pen, Silhouette, UNIT, bar, between, lerp, smin,
+    tint,
 };
 use crate::render::RenderSink;
 use crate::shapes::SHAPES;
+use crate::solid::{Seat, Turned};
 
-/// A state acted out in the flat mode. The other lifecycle states keep the engine's own motion.
+/// A state acted out with the whole body. The other lifecycle states keep the engine's own motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
     /// The engine's own: breathing, blinking, following the pointer.
@@ -508,6 +510,8 @@ impl Keys {
 #[derive(Clone, Copy)]
 struct Body {
     shape: &'static Silhouette,
+    /// A solid character with its head turned the way the pose looks.
+    turned: Option<Turned>,
     q: Pose,
     sx: f32,
     sy: f32,
@@ -518,13 +522,15 @@ struct Body {
 }
 
 impl Body {
-    fn new(shape: &'static Silhouette, q: Pose) -> Self {
+    fn new(shape: &'static Silhouette, mut q: Pose) -> Self {
+        q.s *= shape.fit;
         let height = shape.floor + shape.top;
         let sx = q.sx * q.s;
         // tall poses stop short of the edge of the drawing
         let sy = (q.sy * q.s).min((2.16 + shape.floor + q.ty.min(0.0)) / height);
         Body {
             shape,
+            turned: turned_as(shape, &q),
             q,
             sx,
             sy,
@@ -578,7 +584,12 @@ impl Body {
         let u = (bx - self.bend(h)) / (self.sx * self.width_at(h));
         let v = by / self.sy + floor;
         let (ss, sc) = self.spin;
-        self.shape.distance(u * sc + v * ss, -u * ss + v * sc) * self.slope
+        let (u, v) = (u * sc + v * ss, -u * ss + v * sc);
+        let d = match &self.turned {
+            Some(solid) => solid.distance(u, v),
+            None => self.shape.distance(u, v),
+        };
+        d * self.slope
     }
 
     /// The top of the body above canvas `x`.
@@ -593,6 +604,13 @@ impl Body {
     /// The eyes and mark riding on it. `face` overrides the look of open, untroubled eyes.
     fn look(&self, face: Option<EyeKind>) -> Look {
         let q = &self.q;
+        if let Some(solid) = &self.turned {
+            let tilt = (q.rot + q.spin).to_radians();
+            let k = (self.sx * self.sy).sqrt().powf(0.55);
+            let mark = [(q.sx * q.s).powf(0.8), (q.sy * q.s).powf(0.8)];
+            let within = |[x, y]: P| -self.distance(x, y);
+            return solid_look(solid, self.shape, q, [k, k], mark, tilt, face, |x, y| self.at(x, y), within);
+        }
         let spec = self.shape.face;
         let own = spec.scale != 1.0;
         let left = face.unwrap_or(q.look);
@@ -643,11 +661,89 @@ impl Body {
             turn: tilt,
             stretch: [(q.sx * q.s).powf(0.6), (q.sy * q.s).powf(0.6)],
             mouth_open: false,
+            looks: [0.0, 0.0],
         };
         Look {
             eyes,
             mark: Some(mark),
         }
+    }
+}
+
+fn turned_as(shape: &Silhouette, q: &Pose) -> Option<Turned> {
+    shape.solid.map(|preset| Turned::looking(preset, q.ex, q.ey))
+}
+
+/// The eyes and details of a solid face. `at` takes a point of the body at rest to where it is now,
+/// `within` tells how deep inside the outline a point is; `k` sizes the eyes and `mark` the details.
+#[allow(clippy::too_many_arguments)]
+fn solid_look(
+    solid: &Turned,
+    shape: &Silhouette,
+    q: &Pose,
+    k: P,
+    mark: P,
+    tilt: f32,
+    face: Option<EyeKind>,
+    at: impl Fn(f32, f32) -> P,
+    within: impl Fn(P) -> f32,
+) -> Look {
+    let kinds = [q.look, q.look_right.unwrap_or(q.look)].map(|own| face.unwrap_or(own));
+    // eyes drawn as wide lines need more room between them
+    let wide = kinds.iter().any(|k| !matches!(k, EyeKind::Pill | EyeKind::Dot));
+    let more = if wide { 0.3 } else { 0.7 * (q.eyes - 1.0).clamp(0.0, 0.4) };
+    let mut gap = q.gap * (1.0 + more);
+    let mut seats = solid.eyes(gap);
+    let [w, h] = solid.eye_scale();
+    let size = h.min(1.15) * if wide { 0.88 } else { 1.0 };
+    let depth = |seats: &[Seat; 2]| {
+        let [a, b] = seats.map(|seat| within(at(seat.at[0], seat.at[1])));
+        a.min(b)
+    };
+    // narrow bodies pull the eyes together so the outline never cuts them
+    let bulging = shape.face.iris.is_some();
+    let room = 0.0875 * k[0] * size * q.eyes.clamp(1.0, 1.6) * if wide { 2.2 } else { 1.1 } + 0.03;
+    while !bulging && gap > 0.8 && depth(&seats) < room {
+        gap -= 0.06;
+        seats = solid.eyes(gap);
+    }
+    let half = (seats[1].at[0] - seats[0].at[0]).abs() * 0.5;
+    let shallow = (depth(&seats) - 0.03).max(0.02) / (0.0875 * k[0] * size);
+    let eyes = [0, 1].map(|i| {
+        let kind = kinds[i];
+        let span = match kind {
+            EyeKind::Pill | EyeKind::Dot => 1.0,
+            EyeKind::Happy | EyeKind::Sad => 3.1,
+            _ => 2.7,
+        };
+        let fits = if bulging {
+            // it must not outgrow the bulge it sits on
+            1.12
+        } else {
+            let apart = (half * q.sx * q.s - 0.03) / (0.0875 * k[0] * size * span);
+            apart.min((shallow / span * 1.15).max(0.5))
+        };
+        let [x, y] = seats[i].at;
+        Eye {
+            at: at(x, y),
+            stretch: [k[0] * seats[i].stretch[0] * w / h, k[1] * seats[i].stretch[1]],
+            scale: size * q.eyes.min(1.6).min(fits.max(0.4)),
+            tilt,
+            kind,
+            lids: q.lids,
+            iris: shape.face.iris,
+        }
+    });
+    let [x, y] = between(solid.eyes(1.0).map(|seat| seat.at));
+    Look {
+        eyes,
+        mark: Some(MarkAt {
+            at: at(x, y),
+            turn: tilt,
+            stretch: mark,
+            mouth_open: false,
+            looks: [q.ex, q.ey],
+        }),
     }
 }
 
@@ -731,7 +827,8 @@ fn listening<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     let body = Body::new(
         pen.shape,
         Pose {
-            s: 0.78,
+            // a wide one draws in further, clear of its bars
+            s: 0.78 * (1.13 / (pen.shape.reach * pen.shape.fit)).min(1.0),
             sx: 1.0 + 0.07 * shake,
             sy: 1.0 - 0.09 * shake,
             rot: 11.0 * pause,
@@ -937,6 +1034,7 @@ fn waking<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
 #[derive(Clone, Copy)]
 struct Rayed<F: Fn(f32, f32) -> f32 + Copy> {
     shape: &'static Silhouette,
+    turned: Option<Turned>,
     q: Pose,
     /// The radius at an angle, from the angle and the radius at rest.
     radius: F,
@@ -944,7 +1042,8 @@ struct Rayed<F: Fn(f32, f32) -> f32 + Copy> {
 
 impl<F: Fn(f32, f32) -> f32 + Copy> Rayed<F> {
     fn scale(&self) -> P {
-        [self.q.sx * self.q.s, self.q.sy * self.q.s]
+        let s = self.q.s * self.shape.fit;
+        [self.q.sx * s, self.q.sy * s]
     }
 
     fn at(&self, x: f32, y: f32) -> P {
@@ -959,7 +1058,16 @@ impl<F: Fn(f32, f32) -> f32 + Copy> Rayed<F> {
         let floor = self.shape.floor;
         let (u, v) = ((x - self.q.tx) / sx, (y - floor - self.q.ty) / sy + floor);
         let a = v.atan2(u);
-        (u.hypot(v) - (self.radius)(a, self.shape.radius(a))) * sx.min(sy)
+        let rest = self.shape.radius(a);
+        let now = (self.radius)(a, rest);
+        match &self.turned {
+            Some(solid) => {
+                // each ray is stretched as its outline moved
+                let k = (now / rest).max(0.05);
+                solid.distance(u / k, v / k) * k.min(1.0) * sx.min(sy)
+            }
+            None => (u.hypot(v) - now) * sx.min(sy),
+        }
     }
 
     /// The eyes keep more of their own proportions than the body does.
@@ -968,6 +1076,12 @@ impl<F: Fn(f32, f32) -> f32 + Copy> Rayed<F> {
         let spec = self.shape.face;
         let [sx, sy] = self.scale();
         let (kx, ky) = ((q.s / sx).powf(0.6), (q.s / sy).powf(0.6));
+        if let Some(solid) = &self.turned {
+            let k = [sx * kx, sy * ky];
+            let within = |[x, y]: P| -self.distance(x, y);
+            let at = |x: f32, y: f32| self.at(x * kx, y * ky);
+            return solid_look(solid, self.shape, q, k, k, 0.0, face, at, within);
+        }
         let kind = face.unwrap_or(q.look);
         let own = spec.scale != 1.0;
         let size = if own {
@@ -1010,6 +1124,7 @@ impl<F: Fn(f32, f32) -> f32 + Copy> Rayed<F> {
             turn: 0.0,
             stretch: [sx * kx, sy * ky],
             mouth_open: false,
+            looks: [0.0, 0.0],
         };
         Look {
             eyes: [eye(-1.0), eye(1.0)],
@@ -1035,14 +1150,16 @@ const RAYED: f32 = 2.4;
 /// Two lumps chase each other round the outline, and the eyes follow them.
 fn thinking<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     let head = t / 2.6 * TAU - PI * 0.5;
+    let q = Pose {
+        eyes: 0.95,
+        ex: 0.12 * head.cos(),
+        ey: 0.09 * head.sin() - 0.02,
+        ..REST
+    };
     let body = Rayed {
         shape: pen.shape,
-        q: Pose {
-            eyes: 0.95,
-            ex: 0.12 * head.cos(),
-            ey: 0.09 * head.sin() - 0.02,
-            ..REST
-        },
+        turned: turned_as(pen.shape, &q),
+        q,
         radius: move |a, r| {
             r * (1.0 + 0.28 * (bump(a, head, 0.7) + 0.6 * bump(a, head + PI, 0.55)))
         },
@@ -1086,6 +1203,7 @@ fn writing<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     let wedge = q.arch;
     let body = Rayed {
         shape: pen.shape,
+        turned: turned_as(pen.shape, &q),
         q,
         radius: move |a, r| r * (1.0 - wedge * bump(a, 0.0, 0.6).powf(0.7)),
     };
@@ -2114,6 +2232,7 @@ fn cheer<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     let (mean, more) = (pen.shape.mean, 1.0 + q.arch);
     let body = Rayed {
         shape: pen.shape,
+        turned: turned_as(pen.shape, &q),
         q,
         radius: move |_, r| mean + (r - mean) * more,
     };
@@ -2297,24 +2416,27 @@ fn laugh<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     );
 }
 
-/// Paints one motion at one moment, for tests and tools.
+/// Paints one motion at one moment, for tests and tools: by the silhouette at index `body`, or by
+/// the solid character at that index.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_motion<S: RenderSink>(
     sink: &mut S,
     side: f64,
-    shape: usize,
+    solid: bool,
+    body: usize,
     color: &ColorDef,
     motion: Motion,
     time: f32,
     done: f32,
 ) {
-    use crate::liquid::{cells_for, silhouette};
+    use crate::liquid::{cells_for, silhouette, solid_silhouette};
     let player = FlatPlayer {
         now: motion,
         time,
         shown: done,
         ..FlatPlayer::default()
     };
-    let shape = silhouette(shape);
+    let shape = if solid { solid_silhouette(body) } else { silhouette(body) };
     sink.save();
     let k = (side / 3.0) as f32 / UNIT;
     sink.translate(side as f32 * 0.5, side as f32 * 0.5);
@@ -2327,7 +2449,7 @@ pub fn paint_motion<S: RenderSink>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::COLORS;
+    use crate::data::{COLORS, PRESETS};
     use crate::render::HeadlessSink;
     use crate::shapes::shape_index;
 
@@ -2339,20 +2461,17 @@ mod tests {
 
     #[test]
     fn every_character_draws_every_state() {
-        for shape in 0..SHAPES.len() {
+        let flat = SHAPES.iter().enumerate().map(|(i, s)| (false, i, s.id));
+        let solid = PRESETS.iter().enumerate().map(|(i, p)| (true, i, p.id));
+        for (is_solid, body, id) in flat.chain(solid) {
             for motion in Motion::ALL {
                 let mut sink = HeadlessSink::default();
                 for step in 0..24 {
                     let time = step as f32 * 0.31;
-                    paint_motion(&mut sink, 96.0, shape, &COLORS[0], motion, time, 0.6);
+                    paint_motion(&mut sink, 96.0, is_solid, body, &COLORS[0], motion, time, 0.6);
                 }
-                assert!(
-                    sink.checksum.is_finite(),
-                    "{} {}",
-                    SHAPES[shape].id,
-                    motion.name()
-                );
-                assert!(sink.ops > 24 * 20, "{} {}", SHAPES[shape].id, motion.name());
+                assert!(sink.checksum.is_finite(), "{id} {}", motion.name());
+                assert!(sink.ops > 24 * 20, "{id} {}", motion.name());
             }
         }
     }

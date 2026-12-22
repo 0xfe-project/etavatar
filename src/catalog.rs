@@ -60,6 +60,13 @@ const PRESET_SHAPES: [(&str, &str); 20] = [
     ("frog", "frog"),
 ];
 
+/// The place in the silhouettes of the one closest to the preset at `index`.
+pub(crate) fn shape_of_preset(index: usize) -> usize {
+    let id = PRESETS[index].id;
+    let shape = PRESET_SHAPES.iter().find(|(preset, _)| *preset == id).map_or(id, |(_, s)| s);
+    crate::shapes::shape_index(shape)
+}
+
 /// A colour an avatar can have.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct AvatarColor {

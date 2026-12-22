@@ -7,10 +7,11 @@ use nsh_core::prelude::*;
 
 use crate::data::{BodyNodeDef, ColorDef, PresetDef, Tone};
 use crate::engine::{EngineFrame, REST_ZOOM, SpinnerFrame};
+use crate::flat::{Motion, emit_sweep};
 use crate::faces::{MAX_EYE_POINTS, eye_outline, eye_point_on_face, eye_reach};
 use crate::liquid::tint;
 use crate::math::{
-    Quat, Vec2, frame_orientation, mul_quat, quat_from_euler, radians, rotate_quat,
+    Quat, Vec2, frame_orientation, mul_quat, quat_from_axis_angle, quat_from_euler, radians, rotate_quat,
 };
 use crate::spinners::SpinnerMark;
 use crate::surfaces::{
@@ -24,11 +25,13 @@ const DROP_DISC: f64 = 0.77;
 const BAR_END_STEPS: usize = 10;
 const ACCESSORY_FRONT_CROSSING_RATIO: f64 = 0.1;
 const MAX_NODES: usize = 16;
+/// How far a head turns, in radians, for eyes that look one body radius aside.
+const LOOK_TURN: f64 = 2.8;
 /// The line of a smile and the points it is drawn through.
-const SMILE_WIDTH: f64 = 8.0;
-const SMILE_POINTS: usize = 13;
+pub(crate) const SMILE_WIDTH: f64 = 8.0;
+pub(crate) const SMILE_POINTS: usize = 13;
 /// How squarely a point of it has to face the viewer; with less than half left it is not drawn.
-const SMILE_FACING: f64 = 0.22;
+pub(crate) const SMILE_FACING: f64 = 0.22;
 
 pub trait RenderSink {
     fn save(&mut self);
@@ -310,7 +313,7 @@ pub(crate) fn emit_smooth_closed<S: RenderSink>(sink: &mut S, pts: &[Vec2]) {
     sink.close_path();
 }
 
-fn emit_surface_path<S: RenderSink>(sink: &mut S, pose: &PoseTransform, surface: &SurfaceConfig) {
+pub(crate) fn emit_surface_path<S: RenderSink>(sink: &mut S, pose: &PoseTransform, surface: &SurfaceConfig) {
     if matches!(surface.kind, SurfaceType::Sphere | SurfaceType::Mickey) {
         let axes = [
             surface.width * 0.5,
@@ -643,6 +646,19 @@ pub(crate) fn emit_spinner_core<S: RenderSink>(
     }
 }
 
+/// How a solid head is held this frame, with the turn that looking for something gives it.
+pub(crate) fn head_of(frame: &EngineFrame, motion: &Motion) -> Quat {
+    let head = frame_orientation(frame.rotation, frame.orientation);
+    if motion.sweep.is_none() {
+        return head;
+    }
+    let [ex, ey] = motion.look;
+    let aside = quat_from_axis_angle([0.0, 1.0, 0.0], ex * LOOK_TURN);
+    let down = quat_from_axis_angle([1.0, 0.0, 0.0], -ey * LOOK_TURN);
+    let roll = quat_from_axis_angle([0.0, 0.0, 1.0], motion.turn * 0.4);
+    mul_quat(roll, mul_quat(mul_quat(aside, down), head))
+}
+
 /// The pose of a part that sits on the head, or beside it.
 fn node_pose(node: &BodyNodeDef, head_orient: Quat, perspective: f64) -> PoseTransform {
     let base = if node.follows_head { head_orient } else { [1.0, 0.0, 0.0, 0.0] };
@@ -801,13 +817,15 @@ pub fn render_avatar_frame<S: RenderSink>(
     }
 
     // 2. Scene transform for moved body group
-    let transform = scene_transform(frame, body_radius, preset.primary.height * 0.5);
+    let motion = Motion::of(frame.outline);
+    let mut transform = scene_transform(frame, body_radius, preset.primary.height * 0.5);
+    transform[4] += (motion.shift * body_radius) as f32;
 
     sink.save();
     sink.global_alpha(scene_opacity as f32);
     sink.transform(transform);
 
-    let head_orient = frame_orientation(frame.rotation, frame.orientation);
+    let head_orient = head_of(frame, &motion);
     let head_pose = PoseTransform::new(head_orient, [0.0, 0.0, 0.0], preset.face.perspective);
 
     let faceless = frame
@@ -892,6 +910,9 @@ pub fn render_avatar_frame<S: RenderSink>(
             // Current path is still the head silhouette from `emit_surface_path` above.
             sink.clip();
             sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
+            if let Some((at, opacity)) = motion.sweep.filter(|(_, o)| *o > 0.001) {
+                emit_sweep(sink, 0.0, at + motion.turn, scene_opacity * opacity, color);
+            }
             if let Some(smile) = preset.features.smile {
                 emit_smile(sink, smile, &front_sampler, &head_pose, color);
             }

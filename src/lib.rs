@@ -15,6 +15,7 @@ pub mod math;
 pub mod motions;
 pub mod render;
 pub mod shapes;
+pub mod solid;
 pub mod spinners;
 pub mod surfaces;
 
@@ -24,17 +25,27 @@ use std::rc::Rc;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::catalog::Avatars;
-use crate::data::{COLORS, PRESETS, color_index, preset_index};
+use crate::catalog::{Avatars, shape_of_preset};
+use crate::data::{COLORS, color_index, preset_index};
 use crate::engine::{AvatarEngine, FreePose, seed_of_name};
 use crate::flat::render_flat_frame;
 use crate::math::{clip_rotation, frame_orientation};
 use crate::motions::{FlatPlayer, Motion};
-use crate::render::{PainterSink, RenderSink, render_avatar_frame};
+use crate::render::{PainterSink, RenderSink};
+use crate::solid::render_solid_frame;
 use crate::shapes::shape_index;
 
 fn is_3d_mode(mode: &str) -> bool {
     mode.eq_ignore_ascii_case("3d")
+}
+
+/// The place of a preset's silhouette, in either mode.
+fn shape_in(is_3d: bool, preset: &str) -> usize {
+    if is_3d {
+        shape_of_preset(preset_index(preset))
+    } else {
+        shape_index(preset)
+    }
 }
 
 /// What the nshm exports to TSX, imported from `etavatar`.
@@ -55,8 +66,8 @@ const GRAB_THRESHOLD: f64 = 4.0;
 /// rest do not show, and a list can hold many at work.
 const SMALL: f64 = 48.0;
 const SMALL_FRAME: f64 = 1.0 / 34.0;
-/// A flat avatar's drawing, in sizes of its box: it jumps, stretches and throws things out of it.
-const FLAT_OVERDRAW: f64 = 1.5;
+/// The drawing, in sizes of the avatar's box: it jumps, stretches and throws things out of it.
+const OVERDRAW: f64 = 1.5;
 
 #[derive(Clone, Copy)]
 struct DragState {
@@ -70,10 +81,9 @@ struct DragState {
 
 struct AvatarRuntime {
     engine: AvatarEngine,
-    /// Acts out the states that move the whole body in the flat mode.
+    /// Acts out the states that move the whole body.
     player: FlatPlayer,
-    is_3d: bool,
-    /// Which silhouette the flat mode draws.
+    /// Which silhouette it is, or the one closest to the solid character it is.
     shape: usize,
     drag: Option<DragState>,
     last_gesture_seq: u32,
@@ -84,7 +94,7 @@ struct AvatarRuntime {
 impl AvatarRuntime {
     /// Starts `state`, or holds it still at its most telling moment.
     fn set_state(&mut self, state: &str, still: bool) {
-        let motion = if self.is_3d { Motion::Idle } else { Motion::of(state).unwrap_or(Motion::Idle) };
+        let motion = Motion::of(state).unwrap_or(Motion::Idle);
         if still {
             self.player.hold(motion);
         } else {
@@ -123,7 +133,7 @@ pub struct NativeAvatarProps {
     pub gesture_seq: Prop<u32>,
     /// Canvas width & height in points.
     pub size: Prop<f64>,
-    /// Frozen static thumbnail mode (skips 60fps loop); a flat avatar holds one pose of its state.
+    /// Frozen static thumbnail mode (skips 60fps loop); the avatar holds one pose of its state.
     pub frozen: Prop<bool>,
     /// Compact clip list mode.
     pub compact: Prop<bool>,
@@ -153,7 +163,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let mut eng = AvatarEngine::new(seed_of_name(initial_preset.as_ref()), initial_compact);
     eng.set_handover(props.handover.get());
     eng.set_compact(initial_compact);
-    eng.set_outline_states(!initial_is_3d);
+    eng.set_outline_states(true);
     if initial_frozen {
         eng.set_pose(Some(FreePose {
             rotation: Some([0.0, 0.0, 0.0]),
@@ -166,8 +176,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let mut runtime = AvatarRuntime {
         engine: eng,
         player: FlatPlayer::default(),
-        is_3d: initial_is_3d,
-        shape: shape_index(initial_preset.as_ref()),
+        shape: shape_in(initial_is_3d, initial_preset.as_ref()),
         drag: None,
         last_gesture_seq: 0,
         last_status_key: String::new(),
@@ -215,13 +224,12 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         let frozen_prop = props.frozen.clone();
         let emit_status = emit_status.clone();
         effect(move || {
-            let is_3d = is_3d_mode(mode_prop.get().as_ref());
+            // the other mode picks the state up from its beginning
+            let _mode = mode_prop.get();
             let st = state_prop.get();
             let _seq = state_seq_prop.get();
             {
                 let mut r = rt.borrow_mut();
-                r.engine.set_outline_states(!is_3d);
-                r.is_3d = is_3d;
                 r.set_state(st.as_ref(), frozen_prop.get() || reduce_motion());
             }
             if !frozen_prop.get() {
@@ -234,9 +242,11 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     // React to the silhouette
     {
         let rt = Rc::clone(&rt);
+        let mode_prop = props.mode.clone();
         let preset_prop = props.preset.clone();
         effect(move || {
-            rt.borrow_mut().shape = shape_index(preset_prop.get().as_ref());
+            let is_3d = is_3d_mode(mode_prop.get().as_ref());
+            rt.borrow_mut().shape = shape_in(is_3d, preset_prop.get().as_ref());
         });
     }
 
@@ -397,11 +407,8 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
     let can_hover = !frozen_prop.get() && (draggable_prop.get() || follow_prop.get());
 
     // the drawing reaches past the avatar's box, which the canvas would cut it off at
-    let mode_size = props.mode.clone();
-    let spread = move || if is_3d_mode(mode_size.get().as_ref()) { 1.0 } else { FLAT_OVERDRAW };
-    let (spread_at, spread_side) = (spread.clone(), spread.clone());
-    let drawing_at = move || px((size_at.get() * (1.0 - spread_at()) * 0.5) as f32);
-    let drawing_side = move || px((size_side.get() * spread_side()) as f32);
+    let drawing_at = move || px((size_at.get() * (1.0 - OVERDRAW) * 0.5) as f32);
+    let drawing_side = move || px((size_side.get() * OVERDRAW) as f32);
 
     let drawing = canvas(move || {
         let _ = tick.get();
@@ -416,13 +423,13 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
             frame.lids = 0.0;
         }
         let mut sink = PainterSink::new();
+        let margin = (side * (OVERDRAW - 1.0) * 0.5) as f32;
+        sink.translate(margin, margin);
         if is_3d {
             let pid = preset_index(preset_prop.get().as_ref());
-            render_avatar_frame(&mut sink, side, side, &PRESETS[pid], &frame, &COLORS[cid]);
+            render_solid_frame(&mut sink, side, side, pid, &frame, &COLORS[cid], &r.player);
         } else {
             let sid = shape_index(preset_prop.get().as_ref());
-            let margin = (side * (spread() - 1.0) * 0.5) as f32;
-            sink.translate(margin, margin);
             render_flat_frame(&mut sink, side, side, sid, &frame, &COLORS[cid], &r.player);
         }
         sink.finish()

@@ -47,15 +47,15 @@ fn radius_at(shape: &ShapeDef, angle: f64) -> f64 {
 }
 
 /// What an outline motion does to the body this frame.
-struct Motion {
+pub(crate) struct Motion {
     /// Extra turn of the silhouette, radians.
-    turn: f64,
+    pub turn: f64,
     /// Sideways shift, in body radii.
-    shift: f64,
+    pub shift: f64,
     /// Where the eyes look, in body radii.
-    look: Vec2,
+    pub look: Vec2,
     /// For searching: the direction of the wedge that sweeps inside the outline, and its opacity.
-    sweep: Option<(f64, f64)>,
+    pub sweep: Option<(f64, f64)>,
 }
 
 impl Motion {
@@ -66,7 +66,7 @@ impl Motion {
         sweep: None,
     };
 
-    fn of(outline: Option<OutlineFrame>) -> Motion {
+    pub fn of(outline: Option<OutlineFrame>) -> Motion {
         let Some(o) = outline else {
             return Motion::REST;
         };
@@ -157,6 +157,7 @@ impl Placed {
                 turn: roll as f32,
                 stretch: [facing.sqrt() as f32, 1.0],
                 mouth_open: false,
+                looks: [0.0, 0.0],
             }
         });
         Placed {
@@ -193,6 +194,31 @@ pub fn render_flat_frame<S: RenderSink>(
         let mut pen = Pen::new(sink, color, silhouette(shape), cells);
         player.draw(&mut pen, |pen| flow_engine_pose(pen, frame));
     }
+    sink.restore();
+}
+
+/// The beam that sweeps inside the outline while it searches, as wide as it is dim.
+pub(crate) fn emit_sweep<S: RenderSink>(
+    sink: &mut S,
+    x: f64,
+    at: f64,
+    opacity: f64,
+    color: &ColorDef,
+) {
+    sink.save();
+    sink.global_alpha(opacity as f32);
+    sink.fill_rgb(color.eye_rgb);
+    sink.begin_path();
+    sink.move_to(x as f32, 0.0);
+    sink.arc(
+        x as f32,
+        0.0,
+        (BODY_RADIUS * 1.6) as f32,
+        (at - 0.45) as f32,
+        (at + 0.45) as f32,
+    );
+    sink.close_path();
+    sink.fill();
     sink.restore();
 }
 
@@ -309,22 +335,7 @@ fn draw_engine_pose<S: RenderSink>(
             sink.global_alpha((scene_opacity * (1.0 - round)) as f32);
             if let Some((at, opacity)) = motion.sweep {
                 if opacity > 0.001 {
-                    let at = at + turn;
-                    sink.save();
-                    sink.global_alpha((scene_opacity * opacity) as f32);
-                    sink.fill_rgb(color.eye_rgb);
-                    sink.begin_path();
-                    sink.move_to(shift as f32, 0.0);
-                    sink.arc(
-                        shift as f32,
-                        0.0,
-                        (BODY_RADIUS * 1.6) as f32,
-                        (at - 0.45) as f32,
-                        (at + 0.45) as f32,
-                    );
-                    sink.close_path();
-                    sink.fill();
-                    sink.restore();
+                    emit_sweep(sink, shift, at + turn, scene_opacity * opacity, color);
                 }
             }
             let roll = turn - motion.turn;
