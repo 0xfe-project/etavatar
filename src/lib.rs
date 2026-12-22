@@ -361,7 +361,7 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
         let rt_down = Rc::clone(&rt);
         let drag_down = draggable_prop.clone();
         let frozen_down = frozen_prop.clone();
-        let end_drag_up = end_drag.clone();
+        let rt_up = Rc::clone(&rt);
         let end_drag_mup = end_drag.clone();
         el = el
             .cursor(Cursor::Grab)
@@ -381,7 +381,10 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                 });
             })
             .on_press_up(move |_: &PressEvent| {
-                end_drag_up();
+                // A press also ends when the mouse moves off with its button down: a head already
+                // grabbed stays so until the button is released.
+                let mut r = rt_up.borrow_mut();
+                r.drag = r.drag.filter(|d| d.grabbed);
             })
             .on_mouse_up(move |_: &MouseEvent| {
                 end_drag_mup();
