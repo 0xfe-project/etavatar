@@ -24,7 +24,7 @@ use nsh_core::prelude::*;
 use crate::data::{COLORS, PRESETS, color_index, preset_index};
 use crate::engine::{AvatarEngine, FreePose, seed_of_name};
 use crate::flat::render_flat_frame;
-use crate::math::{RAD_TO_DEG, frame_orientation, quat_to_euler};
+use crate::math::{clip_rotation, frame_orientation};
 use crate::render::{PainterSink, render_avatar_frame};
 use crate::shapes::{SHAPES, shape_index};
 
@@ -371,13 +371,11 @@ pub fn NativeAvatar(props: NativeAvatarProps, cx: Scope<NativeAvatarEvent>) -> i
                 }
                 let mut r = rt_down.borrow_mut();
                 let frame = r.engine.frame();
-                let [rx, ry, rz] =
-                    quat_to_euler(frame_orientation(frame.rotation, frame.orientation));
                 r.drag = Some(DragState {
                     start_x: e.page_position.x.0 as f64,
                     start_y: e.page_position.y.0 as f64,
                     grabbed: false,
-                    head: [rx * RAD_TO_DEG, ry * RAD_TO_DEG, rz * RAD_TO_DEG],
+                    head: clip_rotation(frame_orientation(frame.rotation, frame.orientation)),
                     position: frame.position,
                     zoom: frame.zoom,
                 });
@@ -586,6 +584,17 @@ mod tests {
         }
         assert!(sink.ops > 10_000);
         assert!(sink.checksum.is_finite());
+    }
+
+    #[test]
+    fn grabbing_keeps_the_head_where_it_is() {
+        for rotation in [[20.0, 0.0, 0.0], [0.0, 0.0, -30.0], [12.0, 25.0, -30.0]] {
+            let head = frame_orientation(rotation, None);
+            let held = frame_orientation(clip_rotation(head), None);
+            for (a, b) in head.iter().zip(held) {
+                assert!((a - b).abs() < 1e-9, "{rotation:?}: {head:?} became {held:?}");
+            }
+        }
     }
 
     #[test]
