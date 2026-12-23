@@ -1784,57 +1784,60 @@ fn working<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     }
 }
 
-/// Runs on two stubby legs, leaning in; now and then it takes a big happy leap.
+/// Runs on two stubby legs: a foot lands, the body sinks into it and is thrown up again, and the
+/// other foot kicks up behind and swings through.
 fn run<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
-    let u = t.rem_euclid(4.2);
-    let leap = fade(u, 3.4, 4.2);
-    let up = (leap * PI).sin();
-    let (a, amp) = if leap > 0.0 {
-        (0.0, 1.0 + 0.35 * up)
-    } else {
-        (u / 3.4 * 8.0 * TAU, 1.0)
-    };
-    let rise = 0.55 * up;
-    let hop = a.sin().abs();
-    let mut q = Pose {
-        s: 0.8,
-        sx: 1.02 + 0.06 * (1.0 - hop),
-        sy: 0.94 - 0.08 * (1.0 - hop),
-        ty: -0.62 - 0.1 * hop - rise,
-        lean: 0.07,
-        rot: 7.0,
-        tx: 0.02,
-        ex: 0.16,
-        ey: 0.02,
+    let a = t * 2.0;
+    let up = -((2.0 * a - 0.16) * TAU).cos();
+    let q = Pose {
+        s: 0.82,
+        sx: 1.0 - 0.07 * up,
+        sy: 1.0 + 0.08 * up,
+        ty: -0.54 - 0.1 * up,
+        lean: 0.06,
+        rot: 6.0 + 4.0 * (a * TAU).sin(),
+        ex: 0.12,
+        ey: 0.03 * up,
         eyes: 1.15,
-        lids: 0.12,
-        ..REST
-    };
-    if leap > 0.0 {
-        (q.sx, q.sy, q.ex) = (1.0 - 0.06 * up, 1.0 + 0.1 * up, 0.02);
-        q.look = if up > 0.35 {
+        look: if t.rem_euclid(4.0) > 3.0 {
             EyeKind::Happy
         } else {
             EyeKind::Pill
-        };
-    }
+        },
+        ..REST
+    };
     let floor = pen.shape.floor;
+    let body = Body::new(pen.shape, q);
     let mut legs = Cones::<14>::new();
-    for side in [-1.0, 1.0] {
-        let c = a + if side > 0.0 { PI } else { 0.0 };
-        let hip = [-0.05 + 0.12 * side, floor + q.ty - 0.14];
-        let foot = [
-            hip[0] + 0.66 * c.cos() * amp,
-            floor - 0.17 - 0.5 * (-c.sin()).max(0.0) * amp - rise,
-        ];
+    for (x0, phase) in [(0.2, 0.0), (-0.2, 0.5)] {
+        let v = (a + phase).rem_euclid(1.0);
+        // on the ground for two fifths of a stride, carried back, then lifted and swung forward
+        let (x, lift, tilt) = if v < 0.4 {
+            let w = v / 0.4;
+            (lerp(0.5, -0.52, w), 0.0, 40.0 * fade(w, 0.7, 1.0))
+        } else {
+            let w = (v - 0.4) / 0.6;
+            (
+                lerp(-0.52, 0.5, ease_in_out(w)),
+                0.36 * (PI * w.powf(0.8)).sin(),
+                lerp(40.0, -22.0, w) + 30.0 * (PI * w).sin() * (1.0 - w),
+            )
+        };
+        let (s, c) = tilt.to_radians().sin_cos();
+        // the toe stays on the ground while the heel comes up
+        let heel = [x0 * 0.6 + x, floor - 0.13 - lift - 0.2 * s.max(0.0)];
+        let hip = body.at(x0, floor - 0.3);
         let knee = [
-            (hip[0] + foot[0]) * 0.5 + 0.16,
-            (hip[1] + foot[1]) * 0.5 - 0.02,
+            (hip[0] + heel[0]) * 0.5 + 0.1 + 0.16 * lift,
+            (hip[1] + heel[1]) * 0.5 - 0.02,
         ];
-        legs.limb(hip, knee, foot, [0.19, 0.16, 0.16], 6);
-        legs.push(Cone::ball(foot[0] + 0.1, foot[1] + 0.01, 0.17));
+        legs.limb(hip, knee, heel, [0.19, 0.15, 0.13], 6);
+        legs.push(Cone::new(
+            [heel[0], heel[1], 0.13],
+            [heel[0] + 0.2 * c, heel[1] + 0.2 * s, 0.12],
+        ));
     }
-    on_legs(pen, Body::new(pen.shape, q), &legs, 0.14, face);
+    on_legs(pen, body, &legs, 0.12, face);
 }
 
 /// Gallops: hind and front legs swing against each other under a rocking body.
