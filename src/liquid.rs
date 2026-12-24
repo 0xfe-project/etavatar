@@ -9,9 +9,11 @@ use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
-use crate::data::ColorDef;
+use crate::catalog::shape_of_preset;
+use crate::data::{ColorDef, PRESETS};
 use crate::render::RenderSink;
 use crate::shapes::{SHAPE_COUNT, SHAPE_SAMPLES, SHAPES};
+use crate::solid::{self, Turned};
 
 /// Canvas units per body radius, before the canvas is scaled to its size.
 pub(crate) const UNIT: f32 = 120.0;
@@ -39,6 +41,9 @@ pub(crate) fn smin(a: f32, b: f32, k: f32) -> f32 {
 
 const GRID: usize = 81;
 const GRID_HALF: f32 = 2.0;
+
+/// A body may reach this far before it acts smaller than it is.
+const ROOM: f32 = 1.25;
 
 /// Where a silhouette's eyes sit when not in the usual place, and what else its face carries.
 #[derive(Debug, Clone, Copy)]
@@ -97,12 +102,18 @@ pub(crate) fn face_of(id: &str) -> FaceSpec {
 /// A silhouette with its measures and its distance field, computed once per shape.
 pub(crate) struct Silhouette {
     pub id: &'static str,
-    pub radii: &'static [f32; SHAPE_SAMPLES],
+    pub radii: [f32; SHAPE_SAMPLES],
+    /// The solid character it is the front of, by its place in the presets.
+    pub solid: Option<usize>,
     /// How far the outline reaches below and above its centre.
     pub floor: f32,
     pub top: f32,
     pub mean: f32,
-    /// Nearly round: nothing to stretch when it celebrates.
+    /// How far it reaches, and how much smaller a wide one acts to leave room for what it grows and
+    /// throws.
+    pub reach: f32,
+    pub fit: f32,
+    /// Nearly round, or in pieces: nothing to stretch when it celebrates.
     pub plain: bool,
     pub face: FaceSpec,
     grid: Box<[f32]>,
@@ -110,18 +121,42 @@ pub(crate) struct Silhouette {
 
 static SILHOUETTES: [OnceLock<Silhouette>; SHAPE_COUNT] = [const { OnceLock::new() }; SHAPE_COUNT];
 
+static SOLIDS: [OnceLock<Silhouette>; PRESETS.len()] = [const { OnceLock::new() }; PRESETS.len()];
+
 pub(crate) fn silhouette(index: usize) -> &'static Silhouette {
-    SILHOUETTES[index].get_or_init(|| Silhouette::measure(index))
+    SILHOUETTES[index].get_or_init(|| {
+        let def = &SHAPES[index];
+        Silhouette::measure(def.id, def.radii, None)
+    })
+}
+
+/// The front of a solid character, which acts as the flat one of the same name does.
+pub(crate) fn solid_silhouette(preset: usize) -> &'static Silhouette {
+    SOLIDS[preset].get_or_init(|| {
+        let front = Turned::looking(preset, 0.0, 0.0);
+        let radii = std::array::from_fn(|i| {
+            let (s, c) = (i as f32 / SHAPE_SAMPLES as f32 * TAU).sin_cos();
+            let mut r = GRID_HALF;
+            while r > 0.1 && front.distance(c * r, s * r) > 0.0 {
+                r -= 0.004;
+            }
+            r
+        });
+        Silhouette::measure(SHAPES[shape_of_preset(preset)].id, radii, Some((preset, front)))
+    })
 }
 
 impl Silhouette {
-    fn measure(index: usize) -> Self {
-        let def = &SHAPES[index];
+    fn measure(
+        id: &'static str,
+        radii: [f32; SHAPE_SAMPLES],
+        solid: Option<(usize, Turned)>,
+    ) -> Self {
         let mut pts = [[0.0f32; 2]; SHAPE_SAMPLES];
         let (mut floor, mut top, mut sum, mut max) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         for (i, pt) in pts.iter_mut().enumerate() {
             let (s, c) = (i as f32 / SHAPE_SAMPLES as f32 * TAU).sin_cos();
-            let r = def.radii[i];
+            let r = radii[i];
             *pt = [c * r, s * r];
             floor = floor.max(s * r);
             top = top.max(-s * r);
@@ -130,13 +165,16 @@ impl Silhouette {
         }
         let mean = sum / SHAPE_SAMPLES as f32;
         let mut shape = Silhouette {
-            id: def.id,
-            radii: &def.radii,
+            id,
+            radii,
+            solid: solid.map(|(preset, _)| preset),
             floor,
             top,
             mean,
-            plain: max - mean < 0.06,
-            face: face_of(def.id),
+            reach: max,
+            fit: (ROOM / max).min(1.0),
+            plain: max - mean < 0.06 || max > ROOM,
+            face: face_of(id),
             grid: Box::default(),
         };
         let mut grid = vec![0.0f32; GRID * GRID].into_boxed_slice();
@@ -144,9 +182,14 @@ impl Silhouette {
             for i in 0..GRID {
                 let x = -GRID_HALF + 2.0 * GRID_HALF * i as f32 / (GRID - 1) as f32;
                 let y = -GRID_HALF + 2.0 * GRID_HALF * j as f32 / (GRID - 1) as f32;
-                let inside = x.hypot(y) < shape.radius(y.atan2(x));
-                let d = distance_to_ring(&pts, x, y);
-                grid[j * GRID + i] = if inside { -d } else { d };
+                grid[j * GRID + i] = match &solid {
+                    Some((_, front)) => front.distance(x, y),
+                    None => {
+                        let inside = x.hypot(y) < shape.radius(y.atan2(x));
+                        let d = distance_to_ring(&pts, x, y);
+                        if inside { -d } else { d }
+                    }
+                };
             }
         }
         shape.grid = grid;
@@ -617,6 +660,8 @@ pub(crate) struct MarkAt {
     pub turn: f32,
     pub stretch: P,
     pub mouth_open: bool,
+    /// How far a solid head is turned: its eyes look this far aside and down.
+    pub looks: P,
 }
 
 pub(crate) fn tint(rgb: [u8; 3], k: f32) -> [u8; 3] {
@@ -628,6 +673,35 @@ fn oval<S: RenderSink>(sink: &mut S, y: f32, rx: f32, ry: f32) {
     sink.ellipse(0.0, y * UNIT, rx * UNIT, ry * UNIT, 0.0, 0.0, TAU);
     sink.close_path();
     sink.fill();
+}
+
+/// Paints what the face of `shape` carries besides its eyes.
+fn draw_features<S: RenderSink>(
+    sink: &mut S,
+    shape: &Silhouette,
+    place: MarkAt,
+    color: &ColorDef,
+) {
+    let Some(preset) = shape.solid else {
+        return draw_mark(sink, shape.face.mark, place, color);
+    };
+    let turned = Turned::looking(preset, place.looks[0], place.looks[1]);
+    let from = between(turned.eyes(1.0).map(|seat| seat.at));
+    match solid::mouth(&turned).filter(|_| place.mouth_open) {
+        None => solid::draw_details(sink, &turned, from, place, color.body_rgb, color.eye_rgb),
+        Some(mouth) => {
+            // the open mouth is the flat one, over the place of the solid's own
+            let drop = mouth[1] - from[1] - 0.44;
+            let (s, c) = place.turn.sin_cos();
+            let (x, y) = ((mouth[0] - from[0]) * place.stretch[0], drop * place.stretch[1]);
+            let at = [place.at[0] + x * c - y * s, place.at[1] + x * s + y * c];
+            draw_mark(sink, shape.face.mark, MarkAt { at, ..place }, color);
+        }
+    }
+}
+
+pub(crate) fn between([a, b]: [P; 2]) -> P {
+    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
 }
 
 pub(crate) fn draw_mark<S: RenderSink>(sink: &mut S, mark: Mark, place: MarkAt, color: &ColorDef) {
@@ -855,16 +929,21 @@ impl<'a, S: RenderSink> Pen<'a, S> {
 
     /// Draws `look` with its eyes at least `shut`, clipped to the current path.
     pub fn draw_look(&mut self, look: Look, shut: f32) {
+        let solid = self.shape.solid.is_some();
         self.sink.save();
         self.sink.clip();
-        if let Some(mark) = look.mark {
-            draw_mark(self.sink, self.shape.face.mark, mark, self.color);
+        if let Some(mark) = look.mark.filter(|_| !solid) {
+            draw_features(self.sink, self.shape, mark, self.color);
         }
         for mut eye in look.eyes {
             eye.lids = eye.lids.max(shut);
             eye.draw(self.sink, self.color.eye_rgb);
         }
         self.sink.restore();
+        // a beak or a muzzle stands out of a solid face
+        if let Some(mark) = look.mark.filter(|_| solid) {
+            draw_features(self.sink, self.shape, mark, self.color);
+        }
     }
 
     /// Paints around the body with the plain sink, faded in as the body arrives.

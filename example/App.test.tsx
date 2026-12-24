@@ -2,7 +2,7 @@ import { Avatars } from 'etavatar';
 import { expect, open, test } from 'nsh/test';
 import { COLORS, PRESETS } from './src/avatar/presets.js';
 import { SHAPES } from './src/avatar/shapes.js';
-import { LIFECYCLE_LABELS } from './src/avatar/states.js';
+import { LIFECYCLE_LABELS, STUDIO_LIFECYCLE_STATES } from './src/avatar/states.js';
 
 test('customizes the avatar in 3D and 2D modes', async () => {
   const app = await open('./App.tsx');
@@ -11,8 +11,6 @@ test('customizes the avatar in 3D and 2D modes', async () => {
   expect(app.texts()).toContain('etavatar:v2:cloudee:coral');
   await app.press('晴空蓝');
   expect(app.texts()).toContain('etavatar:v2:cloudee:sky');
-  await app.press('思考');
-  expect(app.texts()).toContain('思考');
   await app.press('开心');
   expect(app.texts()).toContain('开心');
 
@@ -38,9 +36,18 @@ test('customizes the avatar in 3D and 2D modes', async () => {
   expect(app.texts()).toContain('etavatar:v2:diamond:sky');
 });
 
+test('acts out the same states in 3D and 2D', async () => {
+  const app = await open('./App.tsx');
+  for (const mode of ['3D 立体', '2D 平面']) {
+    await app.press(mode);
+    for (const { label } of STUDIO_LIFECYCLE_STATES) expect(app.texts()).toContain(label);
+    await app.press('思考');
+    expect(app.texts().filter((text) => text.includes('Spinner'))).toEqual([]);
+  }
+});
+
 test('shows how much of the job is done', async () => {
   const app = await open('./App.tsx');
-  await app.press('2D 平面');
   expect(app.texts()).not.toContain('75%');
   await app.press('进度');
   await app.press('75%');
