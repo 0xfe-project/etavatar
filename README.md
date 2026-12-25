@@ -39,6 +39,9 @@ import { NativeAvatar } from 'etavatar';
 `state` is one of `Avatars.states()`. The whole body acts most of them out, flat and solid alike, each
 character in its own way: a bear runs while `working`, a dog gallops, a lemon rolls.
 
+- `streaming` lets words out of the mouth: the dog's snout, the hen's beak and the frog's wide jaw turn to
+  the side for it, and a face without a mouth opens on its right.
+- `blocked` runs into a wall, shoves it, slumps and tries again.
 - `sending`, `receiving`, `finished` and `waking` happen once, then the avatar rests. Raise
   `stateSeq` to play one again.
 - `progress` fills the body up to the `progress` prop (0 to 1) and celebrates at 1.
