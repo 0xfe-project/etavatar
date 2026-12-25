@@ -157,6 +157,8 @@ impl Placed {
                 turn: roll as f32,
                 stretch: [facing.sqrt() as f32, 1.0],
                 mouth_open: false,
+                aside: 0.0,
+                jaws: 0.0,
                 looks: [0.0, 0.0],
             }
         });

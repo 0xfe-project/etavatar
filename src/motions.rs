@@ -6,11 +6,12 @@ use std::f32::consts::{PI, TAU};
 
 use crate::data::ColorDef;
 use crate::liquid::{
-    Cone, Cones, Eye, EyeKind, Look, MarkAt, P, Pen, Silhouette, UNIT, bar, between, lerp, smin,
+    Cone, Cones, Eye, EyeKind, Look, Mark, MarkAt, P, Pen, Silhouette, UNIT, bar, between, lerp, smin,
     tint,
 };
+use crate::profile::Profile;
 use crate::render::RenderSink;
-use crate::shapes::SHAPES;
+use crate::shapes::{SHAPE_SAMPLES, SHAPES};
 use crate::solid::{Seat, Turned};
 
 /// A state acted out with the whole body. The other lifecycle states keep the engine's own motion.
@@ -24,6 +25,7 @@ pub enum Motion {
     Writing,
     Progress,
     Waiting,
+    Blocked,
     Queued,
     Sending,
     Receiving,
@@ -35,7 +37,7 @@ pub enum Motion {
 }
 
 impl Motion {
-    pub const ALL: [Motion; 15] = [
+    pub const ALL: [Motion; 16] = [
         Motion::Idle,
         Motion::Listening,
         Motion::Thinking,
@@ -43,6 +45,7 @@ impl Motion {
         Motion::Writing,
         Motion::Progress,
         Motion::Waiting,
+        Motion::Blocked,
         Motion::Queued,
         Motion::Sending,
         Motion::Receiving,
@@ -62,6 +65,7 @@ impl Motion {
             Motion::Writing => "streaming",
             Motion::Progress => "progress",
             Motion::Waiting => "waiting",
+            Motion::Blocked => "blocked",
             Motion::Queued => "queued",
             Motion::Sending => "sending",
             Motion::Receiving => "receiving",
@@ -93,6 +97,7 @@ impl Motion {
             Motion::Working => 0.2,
             Motion::Writing => 0.12,
             Motion::Progress => 0.0,
+            Motion::Blocked => 1.5,
             Motion::Waiting | Motion::Receiving => 1.4,
             Motion::Queued | Motion::Failed => 1.6,
             Motion::Sending => 1.0,
@@ -328,6 +333,7 @@ impl FlatPlayer {
             Motion::Writing => writing(pen, t, face),
             Motion::Progress => progress(pen, t, self.shown, self.jolt, face),
             Motion::Waiting => waiting(pen, t, face),
+            Motion::Blocked => blocked(pen, t, face),
             Motion::Queued => queued(pen, t, face),
             Motion::Sending => sending(pen, t, face),
             Motion::Receiving => receiving(pen, t, face),
@@ -398,6 +404,8 @@ struct Pose {
     /// Heavier at the bottom; the bottom edge spreads outward.
     pear: f32,
     foot: f32,
+    /// How much narrower its right half is, turned away from the viewer.
+    away: f32,
     /// Turn about its own centre; lifts its middle off the floor.
     spin: f32,
     arch: f32,
@@ -421,6 +429,7 @@ const REST: Pose = Pose {
     lean: 0.0,
     pear: 0.0,
     foot: 0.0,
+    away: 0.0,
     spin: 0.0,
     arch: 0.0,
     ex: 0.0,
@@ -445,6 +454,7 @@ impl Pose {
             lean: lerp(a.lean, b.lean, f),
             pear: lerp(a.pear, b.pear, f),
             foot: lerp(a.foot, b.foot, f),
+            away: lerp(a.away, b.away, f),
             spin: lerp(a.spin, b.spin, f),
             arch: lerp(a.arch, b.arch, f),
             ex: lerp(a.ex, b.ex, f),
@@ -585,6 +595,7 @@ impl Body {
         let v = by / self.sy + floor;
         let (ss, sc) = self.spin;
         let (u, v) = (u * sc + v * ss, -u * ss + v * sc);
+        let u = if u > 0.0 { u / (1.0 - self.q.away) } else { u };
         let d = match &self.turned {
             Some(solid) => solid.distance(u, v),
             None => self.shape.distance(u, v),
@@ -661,6 +672,8 @@ impl Body {
             turn: tilt,
             stretch: [(q.sx * q.s).powf(0.6), (q.sy * q.s).powf(0.6)],
             mouth_open: false,
+            aside: 0.0,
+            jaws: 0.0,
             looks: [0.0, 0.0],
         };
         Look {
@@ -742,6 +755,8 @@ fn solid_look(
             turn: tilt,
             stretch: mark,
             mouth_open: false,
+            aside: 0.0,
+            jaws: 0.0,
             looks: [q.ex, q.ey],
         }),
     }
@@ -1124,6 +1139,8 @@ impl<F: Fn(f32, f32) -> f32 + Copy> Rayed<F> {
             turn: 0.0,
             stretch: [sx * kx, sy * ky],
             mouth_open: false,
+            aside: 0.0,
+            jaws: 0.0,
             looks: [0.0, 0.0],
         };
         Look {
@@ -1168,55 +1185,146 @@ fn thinking<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     pen.face(body.look(face));
 }
 
-/// Takes bites of air and lets words out: a drop leaves its mouth at every one.
+/// When each word of a phrase leaves the mouth, and how long the phrase takes.
+const WORDS: [f32; 5] = [0.0, 0.3, 0.6, 1.15, 1.45];
+const PHRASE: f32 = 2.15;
+
+/// Speaks: the mouth opens at every word and a drop flies out of it to the right.
 fn writing<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
-    const WORDS: [f32; 5] = [0.0, 0.3, 0.6, 1.15, 1.45];
-    let u = t.rem_euclid(2.15);
-    let base = Pose {
-        ex: -0.15,
-        ey: -0.28,
-        look: if u > 1.75 {
-            EyeKind::Line
-        } else {
-            EyeKind::Pill
-        },
-        ..REST
+    let u = t.rem_euclid(PHRASE);
+    let throat = if pen.shape.face.mark == Mark::None {
+        bite_words(pen, u, face)
+    } else {
+        speak_aside(pen, u, face)
     };
-    // the wedge rides in `arch`, which a rayed body has no other use for
-    let mut q = base;
-    if let Some(word) = WORDS.iter().find(|w| u >= **w && u < **w + 0.3) {
-        q = Keys::new(
-            u - word,
-            Pose {
-                look: EyeKind::Pill,
-                ..base
-            },
-        )
-        .to(0.07, ease_out, |q| (q.arch, q.sx, q.sy) = (0.6, 0.9, 1.12))
-        .hold(0.17)
-        .to(0.24, ease_out, |q| {
-            (q.arch, q.sx, q.sy) = (0.04, 1.08, 0.92)
-        })
-        .hold(0.3)
-        .pose();
-    }
-    let wedge = q.arch;
-    let body = Rayed {
-        shape: pen.shape,
-        turned: turned_as(pen.shape, &q),
-        q,
-        radius: move |a, r| r * (1.0 - wedge * bump(a, 0.0, 0.6).powf(0.7)),
-    };
-    pen.body(RAYED, |x, y| body.distance(x, y));
-    pen.face(body.look(face));
     for word in WORDS {
-        let k = fade(u, word + 0.07, word + 0.35);
-        if u >= word + 0.07 && k < 1.0 {
-            pen.around(1.0 - k, |sink, color| {
-                disc(sink, 0.95 + 0.55 * k, -0.02, 0.16, color.body_rgb);
+        let k = ease_out(fade(u, word + 0.04, word + 0.4));
+        if u >= word + 0.04 && k < 1.0 {
+            pen.around((2.4 * (1.0 - k)).min(1.0), |sink, color| {
+                let (x, y) = (throat[0] + k, throat[1] - 0.06 * k);
+                disc(sink, x, y, 0.11 + 0.08 * k, color.body_rgb);
             });
         }
     }
+}
+
+/// `rest` between words; at each word `say` changes it to the open mouth, and `shut` to the closed.
+fn wording(u: f32, rest: Pose, say: fn(&mut Pose), shut: fn(&mut Pose)) -> Pose {
+    let look = if u > 1.8 { EyeKind::Line } else { EyeKind::Pill };
+    let rest = Pose { look, ..rest };
+    let Some(word) = WORDS.iter().find(|w| u >= **w && u < **w + 0.3) else {
+        return rest;
+    };
+    Keys::new(u - word, rest)
+        .to(0.07, ease_out, say)
+        .hold(0.17)
+        .to(0.24, ease_out, shut)
+        .to(0.3, ease_out, |q| *q = rest)
+        .pose()
+}
+
+/// How far a bite `deep` goes into a body at angle `a`, for a mouth at angle `at`.
+fn bitten(a: f32, at: f32, deep: f32) -> f32 {
+    1.0 - deep * bump(a, at, 0.6).powf(0.7)
+}
+
+/// How deep the open mouth of a body without a face mark goes.
+const BITE: f32 = 0.6;
+
+/// A body without a mouth opens on its right side. Returns where the words come from.
+fn bite_words<S: RenderSink>(pen: &mut Pen<S>, u: f32, face: Option<EyeKind>) -> P {
+    let shape = pen.shape;
+    let [ex, ey, at] = *shape.speech.get_or_init(|| eyes_clear_of_mouth(shape));
+    // the bite rides in `arch`, which a rayed body has no other use for
+    let q = wording(
+        u,
+        Pose { ex, ey, ..REST },
+        |q| (q.arch, q.sx, q.sy) = (BITE, 0.9, 1.12),
+        |q| (q.arch, q.sx, q.sy) = (0.04, 1.08, 0.92),
+    );
+    let deep = q.arch;
+    let turned = turned_as(shape, &q);
+    let body = Rayed { shape, turned, q, radius: move |a, r| r * bitten(a, at, deep) };
+    pen.body(RAYED, |x, y| body.distance(x, y));
+    // the eyes keep their place and size while the mouth moves
+    let whole = Rayed { shape, turned, q, radius: |_, r| r };
+    pen.face(whole.look(face));
+    let from = shape.radius(at) * 0.6;
+    body.at(from * at.cos(), from * at.sin())
+}
+
+/// Where a body without a mouth looks while it speaks, aside and down, and the angle its mouth opens
+/// at: looking up and away from a mouth straight to the right, or as near to that as keeps both eyes
+/// whole on a narrow body.
+fn eyes_clear_of_mouth(shape: &'static Silhouette) -> [f32; 3] {
+    let far = if shape.solid.is_some() { [-0.08, -0.26] } else { [-0.15, -0.28] };
+    // how deep inside the open body the shallowest edge of an eye is
+    let depth = |[ex, ey, at]: [f32; 3]| {
+        let q = Pose { ex, ey, ..REST };
+        let turned = turned_as(shape, &q);
+        let whole = Rayed { shape, turned, q, radius: |_, r| r };
+        let open = Rayed { shape, turned, q, radius: move |a, r| r * bitten(a, at, BITE) };
+        whole.look(None).eyes.iter().fold(f32::INFINITY, |least, eye| {
+            let w = Eye::WIDTH * 0.5 * eye.scale * eye.stretch[0];
+            let h = Eye::HEIGHT * 0.42 * eye.scale * eye.stretch[1];
+            [[-w, -h], [w, -h], [-w, 0.0], [w, 0.0], [-w, h], [w, h]]
+                .iter()
+                .fold(least, |m, [x, y]| m.min(-open.distance(eye.at[0] + x, eye.at[1] + y)))
+        })
+    };
+    let mut best = ([far[0], far[1], 0.0], f32::NEG_INFINITY);
+    for at in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] {
+        for k in [1.0, 0.8, 0.6, 0.4, 0.2, 0.0] {
+            let way = [far[0] * k, far[1] * k, at];
+            let depth = depth(way);
+            if depth > 0.02 {
+                return way;
+            }
+            if depth > best.1 {
+                best = (way, depth);
+            }
+        }
+    }
+    best.0
+}
+
+/// A face with a mouth turns to its side and speaks through it. Returns where the words come from.
+fn speak_aside<S: RenderSink>(pen: &mut Pen<S>, u: f32, face: Option<EyeKind>) -> P {
+    let shape = pen.shape;
+    // a solid head turns; a flat one shifts its eyes and draws its far side in
+    let (ex, ey, away) = match (shape.face.mark, shape.solid.is_some()) {
+        (Mark::Muzzle, false) => (0.14, -0.05, 0.3),
+        (Mark::Muzzle, true) => (0.3, -0.05, 0.16),
+        (Mark::Beak, false) => (0.08, -0.12, 0.12),
+        (Mark::Beak, true) => (0.24, -0.1, 0.0),
+        (_, false) => (0.1, -0.05, 0.06),
+        (_, true) => (0.22, -0.05, 0.0),
+    };
+    let mut q = wording(
+        u,
+        Pose { ex, ey, away, tx: -0.14, ..REST },
+        |q| (q.arch, q.sx, q.sy, q.rot, q.tx) = (1.0, 0.96, 1.06, 5.0, -0.06),
+        |q| (q.arch, q.sx, q.sy, q.rot, q.tx) = (0.0, 1.05, 0.94, -2.0, -0.16),
+    );
+    // the jaws ride in `arch`, as the bite does above
+    let jaws = std::mem::take(&mut q.arch);
+    let body = Body::new(shape, q);
+    let place = MarkAt {
+        at: body.at(0.0, EYE_Y + shape.face.dy),
+        turn: q.rot.to_radians(),
+        stretch: [body.sx, body.sy],
+        mouth_open: false,
+        aside: 1.0,
+        jaws,
+        looks: [0.0, 0.0],
+    };
+    let Some(head) = Profile::new(shape.face.mark, &place) else {
+        return place.at;
+    };
+    pen.body(1.3, |x, y| head.distance(body.distance(x, y), x, y));
+    let mark = Some(place);
+    pen.face(Look { mark, ..body.look(face) });
+    head.throat
 }
 
 fn disc<S: RenderSink>(sink: &mut S, x: f32, y: f32, r: f32, rgb: [u8; 3]) {
@@ -1459,6 +1567,77 @@ fn waiting<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
     let mut dot = Cones::<1>::new();
     dot.push(Cone::ball(0.0, (roof + 0.2 - 0.66 * k).max(-1.98), 0.24));
     growing(pen, body, &dot, 0.2, body.look(face));
+}
+
+/// How far right the wall stands that a blocked body runs into.
+const WALL: f32 = 0.92;
+
+/// Runs into a wall and goes flat against it, sees stars, leans in and shoves until its feet slip;
+/// the wall does not give, so it slumps, looks up at it and backs off for another go.
+fn blocked<S: RenderSink>(pen: &mut Pen<S>, t: f32, face: Option<EyeKind>) {
+    use EyeKind::{Cross, Line, Pill, Wide};
+    let u = t.rem_euclid(4.2);
+    let shape = pen.shape;
+    // where the middle of the body is when its side touches the wall
+    let side = (0..SHAPE_SAMPLES).fold(0.0f32, |m, i| {
+        m.max((i as f32 / SHAPE_SAMPLES as f32 * TAU).cos() * shape.radii[i])
+    });
+    let touch = WALL - side * shape.fit;
+    let back = Pose { tx: touch - 0.48, ex: 0.05, ..REST };
+    let mut q = Keys::new(u, back)
+        .to(0.12, ease_out, |q| (q.sx, q.sy, q.lean, q.tx) = (1.12, 0.88, -0.12, touch - 0.54))
+        .to(0.3, ease_in, |q| (q.sx, q.sy, q.lean, q.tx) = (1.08, 0.94, 0.14, touch))
+        .to(0.36, ease_out, |q| {
+            (q.sx, q.sy, q.lean, q.tx) = (0.72, 1.22, 0.0, touch + 0.16);
+            (q.look, q.eyes, q.ex) = (Cross, 1.15, -0.1);
+        })
+        .hold(0.5)
+        .to(0.72, ease_back, |q| (q.sx, q.sy, q.tx) = (1.04, 0.96, touch - 0.22))
+        .hold(1.05)
+        .to(1.25, ease_out, |q| {
+            (q.sx, q.sy, q.lean, q.tx) = (0.92, 1.0, 0.2, touch + 0.1);
+            (q.look, q.eyes, q.ex, q.foot) = (Line, 1.1, -0.06, 0.1);
+        })
+        .to(2.15, ease_in_out, |q| (q.lean, q.tx, q.sy) = (0.34, touch + 0.02, 0.9))
+        .to(2.32, ease_out, |q| {
+            (q.sx, q.sy, q.lean, q.tx) = (1.16, 0.66, 0.0, touch - 0.1);
+            (q.pear, q.foot, q.ey) = (0.2, 0.1, 0.06);
+        })
+        .hold(2.75)
+        .to(2.95, ease_out, |q| {
+            (q.sx, q.sy, q.pear, q.tx) = (0.98, 1.04, 0.0, touch - 0.16);
+            (q.look, q.eyes, q.ex, q.ey, q.foot) = (Wide, 1.0, 0.1, -0.16, 0.0);
+        })
+        .hold(3.6)
+        .to(4.0, ease_in_out, |q| *q = back)
+        .pose();
+    if q.look == Wide && face.is_none() && (3.2..3.3).contains(&u) {
+        (q.look, q.lids) = (Pill, 1.0);
+    }
+    // it trembles with effort, and wobbles after the knock
+    if (1.25..2.15).contains(&u) {
+        q.tx += 0.02 * (u * 62.0).sin();
+    }
+    q.sy *= 1.0 + 0.1 * jelly(u - 0.72, 4.0, 7.0) * f32::from(u > 0.72);
+    let jolt = 0.05 * kick(u - 0.33, 9.0) * ((u - 0.33) * 60.0).cos();
+    let (wall, floor) = (WALL + jolt.max(0.0), shape.floor);
+    pen.layer(0.45, 1.0, |x, y| {
+        bar(wall + 0.2, (floor - 1.25) * 0.5, 0.4, floor + 1.25, 0.12, x, y)
+    });
+    let body = Body::new(shape, q);
+    pen.body(1.0, |x, y| -smin(-body.distance(x, y), wall - x, 0.05));
+    pen.face(body.look(face));
+    let since = u - 0.36;
+    if (0.0..0.9).contains(&since) {
+        // stars go round its head
+        let top = shape.floor - (shape.floor + shape.top) * body.sy;
+        for i in 0..3 {
+            let a = since * 7.0 + i as f32 * TAU / 3.0;
+            let (x, y) = (q.tx + 0.42 * a.cos(), (top - 0.2 + 0.1 * a.sin()).max(-1.75));
+            let k = (since * 8.0).min(1.0) * (1.0 - fade(since, 0.65, 0.9));
+            pen.around(k, |sink, color| disc(sink, x, y, 0.09, tint(color.body_rgb, 0.3)));
+        }
+    }
 }
 
 /// At the back of a line of pale copies of itself. It stretches to look over them and sinks with a
@@ -2499,10 +2678,12 @@ mod tests {
 
     #[test]
     fn a_state_that_lasts_goes_on() {
-        let mut player = FlatPlayer::default();
-        player.play(Motion::Stopping);
-        after(&mut player, 20.0);
-        assert!(!player.is_idle());
+        for state in ["stopping", "blocked"] {
+            let mut player = FlatPlayer::default();
+            player.play(Motion::of(state).unwrap());
+            after(&mut player, 20.0);
+            assert!(!player.is_idle(), "{state}");
+        }
     }
 
     #[test]

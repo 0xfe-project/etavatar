@@ -13,6 +13,7 @@ pub mod flat;
 mod liquid;
 pub mod math;
 pub mod motions;
+mod profile;
 pub mod render;
 pub mod shapes;
 pub mod solid;

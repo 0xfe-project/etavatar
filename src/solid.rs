@@ -414,6 +414,8 @@ fn flow_engine_pose<S: RenderSink>(pen: &mut Pen<S>, preset: usize, frame: &Engi
         turn: roll as f32,
         stretch: [size, size],
         mouth_open: false,
+        aside: 0.0,
+        jaws: 0.0,
         looks: [yaw as f32 / TURN, -pitch as f32 / TURN],
     });
     pen.face(Look { eyes, mark });

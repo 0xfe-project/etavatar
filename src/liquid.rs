@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 
 use crate::catalog::shape_of_preset;
 use crate::data::{ColorDef, PRESETS};
+use crate::profile;
 use crate::render::RenderSink;
 use crate::shapes::{SHAPE_COUNT, SHAPE_SAMPLES, SHAPES};
 use crate::solid::{self, Turned};
@@ -116,6 +117,8 @@ pub(crate) struct Silhouette {
     /// Nearly round, or in pieces: nothing to stretch when it celebrates.
     pub plain: bool,
     pub face: FaceSpec,
+    /// Where it looks and opens to speak, found the first time it does.
+    pub speech: OnceLock<[f32; 3]>,
     grid: Box<[f32]>,
 }
 
@@ -175,6 +178,7 @@ impl Silhouette {
             fit: (ROOM / max).min(1.0),
             plain: max - mean < 0.06 || max > ROOM,
             face: face_of(id),
+            speech: OnceLock::new(),
             grid: Box::default(),
         };
         let mut grid = vec![0.0f32; GRID * GRID].into_boxed_slice();
@@ -660,8 +664,40 @@ pub(crate) struct MarkAt {
     pub turn: f32,
     pub stretch: P,
     pub mouth_open: bool,
+    /// How far the face has turned to its side to speak, 0 to 1, and how far its jaws are apart.
+    pub aside: f32,
+    pub jaws: f32,
     /// How far a solid head is turned: its eyes look this far aside and down.
     pub looks: P,
+}
+
+impl MarkAt {
+    /// Where a point of the mark is on the canvas.
+    pub fn on_canvas(&self, [x, y]: P) -> P {
+        let (s, c) = self.turn.sin_cos();
+        let (x, y) = (x * self.stretch[0], y * self.stretch[1]);
+        [self.at[0] + x * c - y * s, self.at[1] + x * s + y * c]
+    }
+
+    /// Moves the sink to the mark's own place.
+    pub fn enter<S: RenderSink>(&self, sink: &mut S) {
+        let (s, c) = self.turn.sin_cos();
+        let ([kx, ky], [x, y]) = (self.stretch, self.at);
+        sink.transform([c * kx, s * kx, -s * ky, c * ky, x * UNIT, y * UNIT]);
+    }
+
+    fn between(a: &MarkAt, b: &MarkAt, k: f32) -> MarkAt {
+        let mix = |a: P, b: P| [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+        MarkAt {
+            at: mix(a.at, b.at),
+            turn: profile::turn_between(a.turn, b.turn, k),
+            stretch: mix(a.stretch, b.stretch),
+            mouth_open: false,
+            aside: lerp(a.aside, b.aside, k),
+            jaws: lerp(a.jaws, b.jaws, k),
+            looks: [0.0, 0.0],
+        }
+    }
 }
 
 pub(crate) fn tint(rgb: [u8; 3], k: f32) -> [u8; 3] {
@@ -687,17 +723,25 @@ fn draw_features<S: RenderSink>(
     };
     let turned = Turned::looking(preset, place.looks[0], place.looks[1]);
     let from = between(turned.eyes(1.0).map(|seat| seat.at));
-    match solid::mouth(&turned).filter(|_| place.mouth_open) {
-        None => solid::draw_details(sink, &turned, from, place, color.body_rgb, color.eye_rgb),
-        Some(mouth) => {
-            // the open mouth is the flat one, over the place of the solid's own
-            let drop = mouth[1] - from[1] - 0.44;
-            let (s, c) = place.turn.sin_cos();
-            let (x, y) = ((mouth[0] - from[0]) * place.stretch[0], drop * place.stretch[1]);
-            let at = [place.at[0] + x * c - y * s, place.at[1] + x * s + y * c];
-            draw_mark(sink, shape.face.mark, MarkAt { at, ..place }, color);
-        }
+    if place.mouth_open {
+        draw_mark(sink, shape.face.mark, as_flat(shape, place), color);
+    } else {
+        solid::draw_details(sink, &turned, from, place, color.body_rgb, color.eye_rgb);
     }
+}
+
+/// Where a flat mark goes so that its mouth is over that of the solid face at `place`.
+fn as_flat(shape: &Silhouette, place: MarkAt) -> MarkAt {
+    let turned = |preset| Turned::looking(preset, place.looks[0], place.looks[1]);
+    let Some(turned) = shape.solid.map(turned).filter(|_| place.aside == 0.0) else {
+        return place;
+    };
+    let Some(mouth) = solid::mouth(&turned) else {
+        return place;
+    };
+    let from = between(turned.eyes(1.0).map(|seat| seat.at));
+    let at = place.on_canvas([mouth[0] - from[0], mouth[1] - from[1] - 0.44]);
+    MarkAt { at, ..place }
 }
 
 pub(crate) fn between([a, b]: [P; 2]) -> P {
@@ -919,21 +963,36 @@ impl<'a, S: RenderSink> Pen<'a, S> {
             }
             Stage::Arriving(k) => k,
         };
-        let (look, shut) = match self.left {
+        // a mouth that turns to the side, or back, slides there
+        let mark = match (self.left.and_then(|left| left.mark), look.mark) {
+            (Some(a), Some(b)) if k < 1.0 && a.aside != b.aside => {
+                let [a, b] = [a, b].map(|mark| as_flat(self.shape, mark));
+                Some(MarkAt::between(&a, &b, k))
+            }
+            _ => None,
+        };
+        let (mut look, shut) = match self.left {
             Some(left) if k < 0.5 => (left, k * 2.0),
             Some(_) if k < 1.0 => (look, 2.0 - k * 2.0),
             _ => (look, 0.0),
         };
+        look.mark = mark.or(look.mark);
         self.draw_look(look, shut);
     }
 
     /// Draws `look` with its eyes at least `shut`, clipped to the current path.
     pub fn draw_look(&mut self, look: Look, shut: f32) {
         let solid = self.shape.solid.is_some();
+        let kind = self.shape.face.mark;
+        let aside = look.mark.filter(|mark| mark.aside > 0.0);
+        let front = look.mark.filter(|mark| mark.aside == 0.0);
         self.sink.save();
         self.sink.clip();
-        if let Some(mark) = look.mark.filter(|_| !solid) {
+        if let Some(mark) = front.filter(|_| !solid) {
             draw_features(self.sink, self.shape, mark, self.color);
+        }
+        if let Some(mark) = aside {
+            profile::paint_mouth(self.sink, kind, &mark, self.color);
         }
         for mut eye in look.eyes {
             eye.lids = eye.lids.max(shut);
@@ -941,8 +1000,11 @@ impl<'a, S: RenderSink> Pen<'a, S> {
         }
         self.sink.restore();
         // a beak or a muzzle stands out of a solid face
-        if let Some(mark) = look.mark.filter(|_| solid) {
+        if let Some(mark) = front.filter(|_| solid) {
             draw_features(self.sink, self.shape, mark, self.color);
+        }
+        if let Some(mark) = aside {
+            profile::paint_nose(self.sink, kind, &mark, self.color);
         }
     }
 
